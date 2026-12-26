@@ -1,0 +1,80 @@
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore solution
+        run: dotnet restore CloudDrivePlayer.sln
+      - name: Build solution
+        run: dotnet build CloudDrivePlayer.sln --no-restore --configuration Release
+      - name: Run offline tests
+        run: dotnet run --project CloudDrivePlayer.Tests --configuration Release --no-build
+
+  package:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Derive package version
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw "Tag must be a stable semantic version such as v0.1.0" }
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+      - name: Publish self-contained Windows app
+        run: dotnet publish CloudDrivePlayer.App/CloudDrivePlayer.App.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish/win-x64
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build setup installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          & "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe" installer/CloudDrivePlayer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Generate checksums
+        shell: pwsh
+        run: Get-FileHash artifacts/CloudDrivePlayer-Setup-$env:APP_VERSION-win-x64.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path | Split-Path -Leaf)" } | Set-Content artifacts/SHA256SUMS.txt
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloudDrivePlayer-Setup-${{ env.APP_VERSION }}-win-x64
+          path: |
+            artifacts/CloudDrivePlayer-Setup-${{ env.APP_VERSION }}-win-x64.exe
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ env.APP_VERSION }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: gh release create $env:RELEASE_TAG artifacts/CloudDrivePlayer-Setup-$env:RELEASE_VERSION-win-x64.exe artifacts/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --title "CloudDrive Player $env:RELEASE_VERSION" --generate-notes
