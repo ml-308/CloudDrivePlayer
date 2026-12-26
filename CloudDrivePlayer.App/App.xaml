@@ -1,0 +1,8 @@
+<Application x:Class="CloudDrivePlayer.App.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <Style TargetType="ToolTip"><Setter Property="Background" Value="#1B242D"/><Setter Property="Foreground" Value="#F0F2F5"/><Setter Property="Padding" Value="8,5"/></Style>
+    </Application.Resources>
+</Application>
