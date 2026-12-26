@@ -1,0 +1,117 @@
+using CloudDrivePlayer.Core;
+using System.IO;
+using System.Windows;
+
+namespace CloudDrivePlayer.App;
+
+public partial class SettingsWindow : Window
+{
+    public AppSettings Result { get; private set; }
+    public string Password { get; private set; } = "";
+    public bool TestConnection { get; private set; }
+    private readonly Func<AppSettings, Task> checkUpdates;
+    private readonly string settingsRoot;
+    private readonly Action<string> migrationStatus;
+
+    public SettingsWindow(AppSettings settings, bool focusConnection, Func<AppSettings, Task> checkUpdates, string settingsRoot, Action<string> migrationStatus)
+    {
+        InitializeComponent();
+        this.checkUpdates = checkUpdates;
+        this.settingsRoot = Path.GetFullPath(settingsRoot);
+        this.migrationStatus = migrationStatus;
+        Result = settings;
+        ServerBox.Text = settings.ServerUrl;
+        RootBox.Text = settings.RootPath;
+        UsernameBox.Text = settings.Username;
+        ExcludedBox.Text = string.Join(", ", settings.ExcludedDirectories);
+        TimeoutBox.Text = settings.TimeoutSeconds.ToString();
+        RetryBox.Text = settings.RetryCount.ToString();
+        ConcurrencyBox.Text = settings.ScanConcurrency.ToString();
+        DatabaseBox.Text = settings.DatabasePath;
+        CacheBox.Text = settings.CacheDirectory;
+        LogsBox.Text = settings.LogDirectory;
+        TempBox.Text = settings.TempDirectory;
+        CoversBox.Text = settings.CoverCacheDirectory;
+        LyricsBox.Text = settings.LyricsCacheDirectory;
+        BuffersBox.Text = settings.DownloadBufferDirectory;
+        ManifestCacheBox.Text = settings.ManifestCachePath;
+        SecretPathBox.Text = settings.SecretFile;
+        UpdatesCheck.IsChecked = settings.CheckUpdates;
+        ManifestBox.Text = settings.UpdateManifestUrl;
+        FrequencyBox.Text = settings.UpdateFrequencyHours.ToString();
+        IgnoredBox.Text = settings.IgnoredVersion;
+        DarkThemeCheck.IsChecked = settings.DarkTheme;
+        if (focusConnection) Loaded += (_, _) => ServerBox.Focus();
+    }
+
+    public void ReportMigration(string message)
+    {
+        MigrationStatus.Text = message;
+        migrationStatus(message);
+    }
+
+    private AppSettings Collect()
+    {
+        var server = ServerBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(server) && (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))) throw new InvalidOperationException("服务器地址必须以 https:// 或 http:// 开头。");
+        if (!string.IsNullOrWhiteSpace(ManifestBox.Text) && (!Uri.TryCreate(ManifestBox.Text.Trim(), UriKind.Absolute, out var manifest) || manifest.Scheme != Uri.UriSchemeHttps)) throw new InvalidOperationException("更新清单必须使用 HTTPS。");
+        string Absolute(string path) => Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(settingsRoot, path));
+        var data = Absolute(Result.DataDirectory);
+        var cache = Absolute(CacheBox.Text.Trim());
+        var database = Absolute(DatabaseBox.Text.Trim());
+        var logs = Absolute(LogsBox.Text.Trim());
+        var temp = Absolute(TempBox.Text.Trim());
+        var covers = Absolute(CoversBox.Text.Trim());
+        var lyrics = Absolute(LyricsBox.Text.Trim());
+        var buffers = Absolute(BuffersBox.Text.Trim());
+        var manifestPath = Absolute(ManifestCacheBox.Text.Trim());
+        var secretPath = Absolute(SecretPathBox.Text.Trim());
+        var paths = new[] { cache, logs, temp, covers, lyrics, buffers };
+        for (var i = 0; i < paths.Length; i++)
+            for (var j = i + 1; j < paths.Length; j++)
+                if (StorageMigrator.IsWithin(paths[i], paths[j]) || StorageMigrator.IsWithin(paths[j], paths[i])) throw new InvalidOperationException("缓存、日志、临时、封面、歌词和流缓冲目录不能互相嵌套。");
+        if (new[] { database, manifestPath, secretPath }.Any(file => paths.Any(directory => StorageMigrator.IsWithin(file, directory)))) throw new InvalidOperationException("数据库、清单与凭据文件不能放在可迁移目录内部。");
+        return new AppSettings
+        {
+            ServerUrl = server.TrimEnd('/'), RootPath = string.IsNullOrWhiteSpace(RootBox.Text) ? "/" : RootBox.Text.Trim(), Username = UsernameBox.Text.Trim(),
+            TimeoutSeconds = Parse(TimeoutBox.Text, 30, 5, 180), RetryCount = Parse(RetryBox.Text, 2, 0, 5), ScanConcurrency = Parse(ConcurrencyBox.Text, 3, 1, 8),
+            ExcludedDirectories = ExcludedBox.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(),
+            DataDirectory = data, DatabasePath = database, CacheDirectory = cache, LogDirectory = logs, TempDirectory = temp, CoverCacheDirectory = covers, LyricsCacheDirectory = lyrics, DownloadBufferDirectory = buffers, ManifestCachePath = manifestPath, SecretFile = secretPath,
+            CheckUpdates = UpdatesCheck.IsChecked == true, UpdateManifestUrl = ManifestBox.Text.Trim(), UpdateFrequencyHours = Parse(FrequencyBox.Text, 24, 1, 720), IgnoredVersion = string.IsNullOrWhiteSpace(IgnoredBox.Text) ? null : IgnoredBox.Text.Trim(), DarkTheme = DarkThemeCheck.IsChecked == true,
+            LastUpdateCheck = Result.LastUpdateCheck
+        };
+    }
+
+    private static int Parse(string value, int fallback, int minimum, int maximum) => int.TryParse(value, out var parsed) ? Math.Clamp(parsed, minimum, maximum) : fallback;
+
+    private async void TestButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var settings = Collect();
+            using var client = new WebDavClient(settings, PasswordBox.Password);
+            TestConnection = await client.TestConnectionAsync();
+            MessageBox.Show(this, TestConnection ? "连接成功。" : "服务器已响应，但根目录为空或无法列举。", "WebDAV 测试", MessageBoxButton.OK, TestConnection ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "连接测试失败", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+
+    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { await checkUpdates(Collect()); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "更新检查失败", MessageBoxButton.OK, MessageBoxImage.Information); }
+    }
+
+    private void SaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Result = Collect();
+            Password = PasswordBox.Password;
+            DialogResult = true;
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "设置有误", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+
+    private void CancelButton_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+}

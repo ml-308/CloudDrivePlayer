@@ -1,0 +1,183 @@
+# CloudDrive Player
+
+CloudDrive Player is a Windows-first WPF music player MVP for CloudDrive2's standard WebDAV endpoint. It indexes only a configured WebDAV directory, filters a fixed audio-extension allowlist and same-name `.lrc` files, and uses HTTP Range requests for audio metadata and playback.
+
+## Current MVP status
+
+The solution builds without third-party NuGet packages. It contains a WPF UI, WebDAV PROPFIND scanner, incremental file metadata cache, ID3v2/MP3/FLAC/WAV technical metadata parsing, LRC parser with UTF-8/GBK detection, DPAPI-protected credentials, a local loopback streaming proxy, a package-free offline integration test harness, update-manifest validation, transactional Windows SQLite persistence, and configurable storage paths.
+
+This is an MVP, not full feature parity with every acceptance item:
+
+- The library uses Windows' built-in `winsqlite3.dll` through a small P/Invoke boundary, with WAL mode and transactional full-catalog replacement. It avoids an extra package but requires Windows 10 or later.
+- WPF `MediaPlayer` uses Windows Media Foundation. It can play formats supported by the installed Windows codecs; MP3 and WAV are the most reliable baseline. FLAC support depends on Windows codec availability. M4A/AAC availability varies. OGG/Opus is not guaranteed. Add LibVLCSharp (with a packaged VLC runtime) or another audited streaming decoder to guarantee the requested format matrix. NuGet access was unavailable in the implementation environment, so no such runtime was bundled.
+- The player has in-app transport and Windows media-key shortcuts. Native SMTC metadata publication is not included yet; use a Windows App SDK `SystemMediaTransportControls` adapter or Win32/WinRT bridge in a production iteration.
+- The UI has a dark theme; the settings checkbox can persist a theme preference, but the light palette is not fully implemented yet. The lyric list follows the current timed line and supports manual LRC selection.
+- Artwork extraction and online metadata scraping are intentionally disabled. Track duration and technical metadata are partially available from MP3 headers; other formats fall back to filename and PROPFIND attributes.
+- The optional loopback endpoint is bound to 127.0.0.1, has a random session token and forwards byte ranges. It currently serves an audio resource selected by a player-generated local URL; expose it to other applications only when explicitly enabled in a production settings UI.
+- The app and the catalog store currently run on Windows only. The core targets .NET 8 but uses the system `winsqlite3.dll`; the credential-store type also uses Windows DPAPI.
+
+## Technology selection
+
+C# with .NET 8 and WPF was selected over Rust/Tauri because Windows desktop input, UI accessibility, deployment and Media Foundation integration are first-party, while the core can remain a small dependency-free .NET library. Rust/Tauri would give a lighter custom UI process but would require more Windows-specific bridge work for SMTC and codec integration, plus an embedded web UI. The main trade-off is WPF's Windows-only UI and dependence on installed Media Foundation codecs. This MVP intentionally avoids extra packages because NuGet access was unavailable; a production codec layer should use a pinned, audited LibVLC runtime.
+
+## Requirements and assumptions
+
+1. CloudDrive2 must expose a standard WebDAV URL and permit `PROPFIND` with `Depth: 1` plus `GET` with `Range`.
+2. The configured root is the complete allowed scan scope. The scanner does not inspect parent directories and never descends outside that root; configured child directory names can be excluded.
+3. Only `.mp3`, `.flac`, `.m4a`, `.aac`, `.wav`, `.ogg`, `.opus`, and same-name `.lrc` files are included. Other files are ignored without GET requests.
+4. The initial metadata read requests at most bytes `0-262143` with HTTP Range. If the server ignores Range, metadata extraction is skipped rather than deliberately reading the complete audio object.
+5. HTTP Basic authentication is supported. Use HTTPS for credentials over the network. Password bytes are encrypted with Windows DPAPI and are not written into JSON settings.
+6. Automatic update checks wait eight seconds after startup, then obey a configurable interval. Failures are silent. The app never downloads or executes an installer. The update manifest needs HTTPS release/download pages and a 64-hex-character SHA-256 field.
+7. Storage defaults are located beneath `%LOCALAPPDATA%\CloudDrivePlayer`; each path may be edited. Moves are attempted as copy-to-staging, SHA-256 verification, and atomic rename. Existing target paths are never overwritten.
+
+## Architecture
+
+```text
+CloudDrivePlayer.App (WPF shell)
+  MainWindow / SettingsWindow / playback state / search / list and lyric views
+  MediaPlayer (Windows Media Foundation) <- loopback Range proxy
+  DPAPI credential boundary
+
+CloudDrivePlayer.Core
+  WebDavClient -> PROPFIND + bounded Range GET + LRC GET
+  LibraryScanner -> root-scoped BFS + extension allowlist + ETag/size/Last-Modified cache
+  MetadataReader -> ID3v2, MPEG, FLAC STREAMINFO and WAV technical headers
+  LrcParser / LyricsCache -> decode, timestamp parsing and version-keyed cache
+  LibraryStore -> built-in winsqlite3, WAL + transactional record replacement
+  SettingsStore -> JSON, temp write + atomic replacement
+  StorageMigrator / StorageMigrationBatch -> staging copy, SHA-256 validation, rollback
+  UpdateService / VersionPolicy -> bounded HTTPS manifest fetch, SemVer prompt policy
+  StreamProxy -> 127.0.0.1 random-token endpoint with upstream Range forwarding
+
+CloudDrivePlayer.Tests
+  Package-free executable tests with a local mock WebDAV/HTTP server
+```
+
+### Data flow
+
+1. Startup loads the local catalog before any network call.
+2. User starts a scan; the scanner uses `PROPFIND` on the configured root and each discovered child directory, only entering allowed collections.
+3. For each audio response, matching `size + ETag + Last-Modified` preserves cached metadata. Changed objects trigger one bounded `Range: bytes=0-262143` request. Audio bytes are not enumerated into files.
+4. Only `.lrc` entries with the same base filename and parent are associated. LRC reads are capped at 2 MiB and cached by URL + ETag + Last-Modified.
+5. Playback opens a loopback URL. The proxy requests ranged content upstream and copies response bytes with backpressure, rather than downloading a whole track first.
+6. Settings changes stage copies, verify hashes, then update the settings file atomically. The old storage directory is intentionally retained as rollback/recovery material.
+7. Update checking runs off the UI path after a delay. It only presents a prompt; it does not download or install executables.
+
+### Library record
+
+Each SQLite row stores indexed fields alongside a JSON payload for forward-compatible record reconstruction:
+
+| Field | Meaning |
+|---|---|
+| `Id` | Stable normalized WebDAV URL key |
+| `Url`, `RelativePath`, `FileName` | Remote source and root-relative location |
+| `Title`, `Artist`, `Album`, `Format` | Display metadata |
+| `Size`, `LastModified`, `ETag` | Incremental scan validators |
+| `DurationMilliseconds`, `Bitrate`, `SampleRate` | Best-effort technical fields |
+| `LyricsUrl`, `LyricsETag`, `LyricsLastModified` | Same-name LRC association and cache validators |
+| `IsFavorite`, `LastPlayed` | Local user state |
+
+## Build and run
+
+```powershell
+cd CloudDrivePlayer
+ dotnet restore CloudDrivePlayer.sln
+ dotnet build CloudDrivePlayer.sln
+ dotnet run --project CloudDrivePlayer.App
+```
+
+The app targets `net8.0-windows` and requires the Windows Desktop Runtime. The core library and test runner target `net8.0`.
+
+Run offline tests after restore:
+
+```powershell
+dotnet run --project CloudDrivePlayer.Tests --no-build
+```
+
+For a clean test build without NuGet connectivity, the tests project has no package references:
+
+```powershell
+dotnet restore CloudDrivePlayer.Tests/CloudDrivePlayer.Tests.csproj --ignore-failed-sources
+dotnet run --project CloudDrivePlayer.Tests
+```
+
+## GitHub build and installer release
+
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.0` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+
+To create a release from a clean checkout:
+
+```powershell
+git tag -a v0.1.0 -m "CloudDrive Player 0.1.0"
+git push origin v0.1.0
+```
+
+The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.
+
+## CloudDrive2 WebDAV configuration
+
+In CloudDrive2, enable its standard WebDAV service and use the server's displayed WebDAV endpoint. Enter that endpoint in **Settings → WebDAV connection**, then configure:
+
+- Server URL: for example `https://your-cloud.example/dav/` (use the exact endpoint shown by CloudDrive2)
+- Root directory: the music folder to index, such as `/Music/`
+- Username/password: the WebDAV credentials; the password is stored using DPAPI
+- Timeout/retry/concurrency: default 30 seconds, 2 retries, 3 concurrent metadata reads
+- Excluded child folders: comma-separated names relative to the selected root, such as `Podcast, Archive`
+
+Do not include credentials in the URL. Avoid plain HTTP except on a trusted local network.
+
+## Update manifest schema
+
+Serve a small JSON document over HTTPS. Example:
+
+```json
+{
+  "version": "0.2.0",
+  "releasePage": "https://example.invalid/releases/0.2.0",
+  "downloadPage": "https://example.invalid/releases/0.2.0/CloudDrivePlayer-0.2.0.zip",
+  "changelog": "Added broader codec support and SMTC integration.",
+  "publishedAt": "2026-12-26T00:00:00Z",
+  "minimumSupportedVersion": "0.1.0",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+The update checker validates Semantic Versioning, HTTPS links, minimum supported version, the SHA-256 field's syntax, and ignored-version state. The MVP displays the release page and does not download the package. A production updater must download only after explicit consent and verify the actual package hash/signature before execution.
+
+## Storage layout and migration
+
+Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
+
+- `library.sqlite3` — local catalog (SQLite WAL mode; SQLite `-wal`/`-shm` sidecars may exist while the app is running)
+- `cache` — cache base
+- `logs` — reserved log directory
+- `temp` — reserved temporary directory
+- `covers` — reserved cover cache (disabled by default)
+- `lyrics` — fetched LRC cache
+- `streams` — reserved stream-buffer path (the current proxy streams directly)
+- `update-manifest.json` — reserved manifest cache path
+
+Path changes are saved for the next startup. The migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The settings dialog currently offers text path fields; storage migration UX and per-item progress reporting need additional production polish.
+
+## Tests currently included
+
+- LRC timestamp sorting, repeated timestamps, UTF-8 and GBK decoding
+- SemVer comparison, ignored-version behavior, update URL and hash policy
+- SQLite catalog save/load and transactional empty-library replacement
+- Storage migration success, occupied-target protection, rollback on settings failure, and preservation after a post-commit progress callback failure
+- Remote Basic-auth HTTPS enforcement, malformed/multiple Range rejection, and case-sensitive WebDAV root confinement
+- Exact-length streaming for oversized/chunked and truncated upstream bodies
+- Local fake WebDAV scan: only audio and matching LRC, bounded audio Range, no full-audio request
+- Rescan cache hit: no second audio metadata read when size/ETag/Last-Modified match
+- Silent automatic update failure, valid cached-manifest prompt, and malformed-manifest handling
+
+## Roadmap
+
+1. Add catalog schema versioning, query indexes, and large-library paging tests.
+2. Add LibVLCSharp streaming decoder after NuGet package/runtime packaging is approved.
+3. Add Windows App SDK SMTC, media keys and artwork metadata adapter.
+4. Implement FLAC/Vorbis/MP4 tag reads using bounded tail/header ranges, with codec-specific fixtures.
+5. Make each storage path migration independently selectable, show progress/cancel, and persist a migration journal for crash recovery.
+6. Add a full theme token system, artwork extraction/colour accents opt-in, accessibility pass and visual snapshots.
+7. Add an explicit opt-in HTTP endpoint setting and broader interoperability tests.
+8. Add a manual/automatic update dialog with later reminder scheduling and signed manifest verification.
