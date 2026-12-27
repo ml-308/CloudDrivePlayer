@@ -69,7 +69,8 @@ public sealed class LibraryScanner
                 var head = await client.ReadAudioHeaderAsync(entry.Uri, cancellationToken);
                 if (head is not null)
                 {
-                    var metadata = MetadataReader.Read(head, fileName, resource.Size);
+                    var tail = Path.GetExtension(fileName).Equals(".mp3", StringComparison.OrdinalIgnoreCase) ? await client.ReadAudioTailAsync(entry.Uri, resource.Size, cancellationToken) : null;
+                    var metadata = MetadataReader.Read(head, fileName, resource.Size, tail);
                     title = metadata.Title; artist = metadata.Artist; album = metadata.Album; duration = metadata.DurationMilliseconds; bitrate = metadata.Bitrate; sampleRate = metadata.SampleRate;
                 }
                 var lyricsUri = new Uri(entry.Uri, Path.GetFileNameWithoutExtension(fileName) + ".lrc");

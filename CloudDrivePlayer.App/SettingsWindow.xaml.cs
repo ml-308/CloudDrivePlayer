@@ -48,7 +48,7 @@ public partial class SettingsWindow : Window
         ManifestBox.Text = settings.UpdateManifestUrl;
         FrequencyBox.Text = settings.UpdateFrequencyHours.ToString();
         IgnoredBox.Text = settings.IgnoredVersion;
-        DarkThemeCheck.IsChecked = settings.DarkTheme;
+        ThemeBox.SelectedValue = settings.ThemeMode is "light" or "dark" or "system" ? settings.ThemeMode : settings.DarkTheme ? "dark" : "light";
         changingLanguage = true;
         LanguageBox.SelectedValue = language;
         changingLanguage = false;
@@ -108,7 +108,7 @@ public partial class SettingsWindow : Window
             TimeoutSeconds = Parse(TimeoutBox.Text, 30, 5, 180), RetryCount = Parse(RetryBox.Text, 2, 0, 5), ScanConcurrency = Parse(ConcurrencyBox.Text, 3, 1, 8),
             ExcludedDirectories = ExcludedBox.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(),
             DataDirectory = data, DatabasePath = database, CacheDirectory = cache, LogDirectory = logs, TempDirectory = temp, CoverCacheDirectory = covers, LyricsCacheDirectory = lyrics, DownloadBufferDirectory = buffers, ManifestCachePath = manifestPath, SecretFile = secretPath,
-            CheckUpdates = UpdatesCheck.IsChecked == true, UpdateManifestUrl = ManifestBox.Text.Trim(), UpdateFrequencyHours = Parse(FrequencyBox.Text, 24, 1, 720), IgnoredVersion = string.IsNullOrWhiteSpace(IgnoredBox.Text) ? null : IgnoredBox.Text.Trim(), DarkTheme = DarkThemeCheck.IsChecked == true,
+            CheckUpdates = UpdatesCheck.IsChecked == true, UpdateManifestUrl = ManifestBox.Text.Trim(), UpdateFrequencyHours = Parse(FrequencyBox.Text, 24, 1, 720), IgnoredVersion = string.IsNullOrWhiteSpace(IgnoredBox.Text) ? null : IgnoredBox.Text.Trim(), ThemeMode = ThemeBox.SelectedValue as string ?? "system", DarkTheme = (ThemeBox.SelectedValue as string ?? "system") == "dark",
             LastUpdateCheck = Result.LastUpdateCheck, UpdateReminderAfter = Result.UpdateReminderAfter, Language = language
         };
     }

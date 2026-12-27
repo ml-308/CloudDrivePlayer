@@ -13,7 +13,7 @@ public sealed class UpdateService
     public UpdateService(HttpMessageHandler? handler = null)
     {
         http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
-        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("CloudDrivePlayer", "0.1.4"));
+        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("CloudDrivePlayer", "0.1.5"));
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
     }
 

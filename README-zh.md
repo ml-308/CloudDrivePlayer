@@ -4,10 +4,10 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 
 ## 当前版本
 
-当前版本为 `0.1.4`。公开仓库、Windows 自包含安装包和 GitHub Release 位于：
+当前工作版本为 `0.1.5`（待发布）。公开仓库、Windows 自包含安装包和 GitHub Release 位于：
 
 - 仓库：https://github.com/ml-308/CloudDrivePlayer
-- Release：https://github.com/ml-308/CloudDrivePlayer/releases/tag/v0.1.4
+- Release：https://github.com/ml-308/CloudDrivePlayer/releases/latest
 
 安装包未签名，Windows SmartScreen 可能显示“未知发布者”提示。安装程序默认安装到当前用户的 `%LOCALAPPDATA%\Programs\CloudDrive Player`，不需要管理员权限。
 
@@ -15,9 +15,9 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 
 - 标准 WebDAV `PROPFIND Depth: 1` 扫描，扫描范围严格限制在配置的根目录及其子目录。
 - 支持 `.mp3`、`.flac`、`.m4a`、`.aac`、`.wav`、`.ogg`、`.opus`，以及同目录同基名的 `.lrc` 文件。
-- 使用 `Range: bytes=0-262143` 做有限元数据读取；不会为了读取元数据下载完整音频。
-- 根据大小、ETag 和 Last-Modified 做增量扫描缓存。
-- 支持 MP3/FLAC/WAV 的部分技术元数据读取和 LRC 时间轴解析。
+- 使用 `Range: bytes=0-262143` 读取音频头部；MP3 另以 `bytes=size-128-size-1` 读取 ID3v1 尾部。不会为了元数据下载完整音频。
+- 根据大小、ETag 和 Last-Modified 做增量扫描缓存；命中缓存不重复读取音频。
+- 支持 MP3 ID3v2/ID3v1 文本（ID3v1 仅额外 Range 读取固定 128 字节尾部）、FLAC STREAMINFO、WAV 技术字段，以及 LRC 时间轴解析。当前不解析 FLAC Vorbis Comment/PICTURE 或 M4A covr。
 - 使用 Windows DPAPI 保护 WebDAV 密码，密码不会写入 JSON 设置文件。
 - 通过本地 `127.0.0.1` loopback Range proxy 将远端音频交给 WPF `MediaPlayer` 播放。
 - 支持搜索、收藏、最近播放、专辑/文件夹排序、播放队列操作、歌词显示和手动选择 LRC；WebDAV 百分号编码的 UTF-8 中文文件名会正确显示并匹配同名歌词。
@@ -29,8 +29,9 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 ## 重要限制
 
 - 播放能力依赖当前 Windows Media Foundation 编解码器。MP3 和 WAV 是最可靠的基础格式；FLAC、M4A/AAC、OGG/Opus 是否可播放取决于系统组件。当前 MVP 没有捆绑 LibVLCSharp 或其他第三方解码器。
-- 尚未集成原生 Windows SMTC 元数据发布。应用支持应用内播放控制和 Windows 媒体键快捷键，但锁屏/系统媒体控件的歌曲元数据适配仍属于后续工作。
-- 封面提取和在线元数据抓取默认关闭。
+- 尚未集成原生 Windows SMTC 元数据发布。Core 已定义可插拔播放/本地输出接口，但 WPF 播放器目前仍通过 Media Foundation 工作，接口尚未接入 UI。
+- 已增加浅色、深色和系统派生主题选项，但部分 XAML 仍使用固定颜色；封面提取、封面缓存及封面主色/对比度校验尚未落地，在线元数据抓取保持关闭。
+- 播放事件和歌词加载加入代际校验，避免过期切歌事件覆盖新曲；完整的断网重试、系统媒体键路由和 SMTC 会话仍待实现。
 - Core 项目使用系统 `winsqlite3.dll` 和 Windows DPAPI，因此应用和曲库存储仅支持 Windows。
 - 自定义更新清单必须使用 HTTPS，并包含通过安全校验所需的版本、发布页、下载页、发布日期和 SHA-256 字段；留空则使用官方 GitHub Release API。MVP 不会自动执行安装包。
 
@@ -110,7 +111,7 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub Actions 发布
 
-`.github/workflows/release.yml` 会在推送到 `main` 或 Pull Request 时恢复、构建并运行离线测试。推送稳定语义版本 tag（例如 `v0.1.4`）时，工作流会：
+`.github/workflows/release.yml` 会在推送到 `main` 或 Pull Request 时恢复、构建并运行离线测试。推送稳定语义版本 tag（例如 `v0.1.5`）时，工作流会：
 
 1. 在 Windows runner 上重新构建并运行测试。
 2. 发布自包含 `win-x64` 应用。
@@ -121,8 +122,8 @@ dotnet run --project CloudDrivePlayer.Tests
 手动发布示例：
 
 ```powershell
-git tag -a v0.1.4 -m "CloudDrive Player 0.1.4"
-git push origin v0.1.4
+git tag -a v0.1.5 -m "CloudDrive Player 0.1.5"
+git push origin v0.1.5
 ```
 
 ## 测试覆盖

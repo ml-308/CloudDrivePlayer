@@ -10,10 +10,10 @@ This is an MVP, not full feature parity with every acceptance item:
 
 - The library uses Windows' built-in `winsqlite3.dll` through a small P/Invoke boundary, with WAL mode and transactional full-catalog replacement. It avoids an extra package but requires Windows 10 or later.
 - WPF `MediaPlayer` uses Windows Media Foundation. It can play formats supported by the installed Windows codecs; MP3 and WAV are the most reliable baseline. FLAC support depends on Windows codec availability. M4A/AAC availability varies. OGG/Opus is not guaranteed. Add LibVLCSharp (with a packaged VLC runtime) or another audited streaming decoder to guarantee the requested format matrix. NuGet access was unavailable in the implementation environment, so no such runtime was bundled.
-- The player has in-app transport and Windows media-key shortcuts. Native SMTC metadata publication is not included yet; use a Windows App SDK `SystemMediaTransportControls` adapter or Win32/WinRT bridge in a production iteration.
-- The UI has a dark theme; the settings checkbox can persist a theme preference, but the light palette is not fully implemented yet. The lyric list follows the current timed line and supports manual LRC selection.
-- Artwork extraction and online metadata scraping are intentionally disabled. Track duration and technical metadata are partially available from MP3 headers; other formats fall back to filename and PROPFIND attributes.
-- The optional loopback endpoint is bound to 127.0.0.1, has a random session token and forwards byte ranges. It currently serves an audio resource selected by a player-generated local URL; expose it to other applications only when explicitly enabled in a production settings UI.
+- The player has in-app transport and Windows media-key shortcuts. Native SMTC session publication and system media-key routing are not implemented yet. `IPlaybackOutput` / `ILocalRangeOutput` contracts now define a Core-side extension seam; the WPF host still uses Media Foundation.
+- Settings offer light, dark and system-derived palette modes, but this is not yet a complete tokenized palette: many XAML surfaces still use fixed brushes. Artwork-driven accents and contrast calculation are not implemented.
+- MP3 ID3v2/ID3v1 text and basic MPEG technical fields, FLAC STREAMINFO and WAV technical headers are read from provided bytes. FLAC Vorbis comments/PICTURE and M4A `covr` are not implemented; no cover extraction is enabled. Online scraping remains off.
+- The loopback Range proxy starts lazily on first playback and binds to 127.0.0.1 with a random session token. It is not exposed as a separately configurable third-party output service; that opt-in settings surface remains future work.
 - The app and the catalog store currently run on Windows only. The core targets .NET 8 but uses the system `winsqlite3.dll`; the credential-store type also uses Windows DPAPI.
 
 ## Technology selection
@@ -58,7 +58,7 @@ CloudDrivePlayer.Tests
 1. Startup loads the local catalog before any network call.
 2. User starts a scan; the scanner uses `PROPFIND` on the configured root and each discovered child directory, only entering allowed collections.
 3. For each audio response, matching `size + ETag + Last-Modified` preserves cached metadata. Changed objects trigger one bounded `Range: bytes=0-262143` request. Audio bytes are not enumerated into files.
-4. Only `.lrc` entries with the same base filename and parent are associated. LRC reads are capped at 2 MiB and cached by URL + ETag + Last-Modified.
+4. For MP3 only, a separate exact 128-byte tail Range is requested for the ID3v1 footer. Other formats do not receive a tail read. Only `.lrc` entries with the same base filename and parent are associated; LRC reads are capped at 2 MiB and cached by URL + ETag + Last-Modified.
 5. Playback opens a loopback URL. The proxy requests ranged content upstream and copies response bytes with backpressure, rather than downloading a whole track first.
 6. Settings changes stage copies, verify hashes, then update the settings file atomically. The old storage directory is intentionally retained as rollback/recovery material.
 7. Update checking runs off the UI path after a delay. It only presents a prompt; it does not download or install executables.
@@ -103,13 +103,13 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.4` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.5` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
 ```powershell
-git tag -a v0.1.4 -m "CloudDrive Player 0.1.4"
-git push origin v0.1.4
+git tag -a v0.1.5 -m "CloudDrive Player 0.1.5"
+git push origin v0.1.5
 ```
 
 The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.

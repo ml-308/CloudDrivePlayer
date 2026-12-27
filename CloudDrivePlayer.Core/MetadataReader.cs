@@ -7,7 +7,7 @@ public sealed record AudioMetadata(string Title, string Artist, string Album, lo
 
 public static class MetadataReader
 {
-    public static AudioMetadata Read(byte[] head, string fileName, long size = 0)
+    public static AudioMetadata Read(byte[] head, string fileName, long size = 0, byte[]? tail = null)
     {
         var title = Path.GetFileNameWithoutExtension(fileName);
         var artist = "未知艺术家";
@@ -118,7 +118,23 @@ public static class MetadataReader
                 break;
             }
         }
+        if (fileName.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) && tail is { Length: >= 128 } && tail.AsSpan(tail.Length - 128, 3).SequenceEqual("TAG"u8))
+        {
+            var tag = tail.AsSpan(tail.Length - 128, 128);
+            var id3v1Title = ReadId3v1Field(tag.Slice(3, 30), title);
+            var id3v1Artist = ReadId3v1Field(tag.Slice(33, 30), artist);
+            var id3v1Album = ReadId3v1Field(tag.Slice(63, 30), album);
+            if (title == Path.GetFileNameWithoutExtension(fileName)) title = id3v1Title;
+            if (artist == "未知艺术家") artist = id3v1Artist;
+            if (album == "未知专辑") album = id3v1Album;
+        }
         return new AudioMetadata(title, artist, album, duration, bitrate, sampleRate);
+    }
+
+    private static string ReadId3v1Field(ReadOnlySpan<byte> value, string fallback)
+    {
+        var text = Encoding.Latin1.GetString(value).TrimEnd('\0', ' ');
+        return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
 
     private static int SyncSafe(ReadOnlySpan<byte> value) => (value[0] & 0x7F) << 21 | (value[1] & 0x7F) << 14 | (value[2] & 0x7F) << 7 | value[3] & 0x7F;

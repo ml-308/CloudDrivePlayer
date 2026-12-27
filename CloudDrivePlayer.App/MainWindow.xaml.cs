@@ -14,7 +14,7 @@ namespace CloudDrivePlayer.App;
 
 public partial class MainWindow : Window
 {
-    private const string CurrentVersion = "0.1.4";
+    private const string CurrentVersion = "0.1.5";
     private readonly string statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CloudDrivePlayer", "settings.json");
     private readonly ObservableCollection<TrackRow> allTracks = new();
     private readonly ObservableCollection<TrackRow> visibleTracks = new();
@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private bool draggingPosition;
     private bool checkingUpdates;
     private int lastLyricIndex = -1;
+    private readonly PlaybackGenerationGate playbackGeneration = new();
 
     public MainWindow()
     {
@@ -210,7 +211,6 @@ public partial class MainWindow : Window
         {
             var password = File.Exists(GetSecretPath(settings)) ? secrets.Load(GetSecretPath(settings)) : "";
             dav = new WebDavClient(settings, password);
-            proxy = new StreamProxy(dav);
             return true;
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, T("连接配置无效"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
@@ -236,12 +236,14 @@ public partial class MainWindow : Window
 
     private async Task PlayAsync(TrackRow row)
     {
-        if (!await EnsureClientAsync()) return;
+        var generation = playbackGeneration.Begin();
+        if (!await EnsureClientAsync() || !playbackGeneration.IsCurrent(generation)) return;
         try
         {
+            var nextPlayer = new MediaPlayer();
             player?.Stop();
             player?.Close();
-            player = new MediaPlayer();
+            player = nextPlayer;
             player.Volume = VolumeSlider.Value;
             player.MediaOpened += Player_MediaOpened;
             player.MediaEnded += Player_MediaEnded;
@@ -249,6 +251,7 @@ public partial class MainWindow : Window
             current = row;
             current.Track = current.Track with { LastPlayed = DateTimeOffset.UtcNow };
             await PersistLibraryAsync();
+            if (!playbackGeneration.IsCurrent(generation)) return;
             lastLyricIndex = -1;
             PositionSlider.Value = 0;
             DurationText.Text = row.Track.DurationMilliseconds is long duration ? FormatTime(TimeSpan.FromMilliseconds(duration)) : "--:--";
@@ -256,18 +259,20 @@ public partial class MainWindow : Window
             BarTitle.Text = row.Track.Title; BarArtist.Text = row.Track.Artist;
             StreamStatus.Text = T("正在打开 Range 流");
             TrackGrid.SelectedItem = row;
+            proxy ??= new StreamProxy(dav!);
             var remote = new Uri(row.Track.Url);
-            player.Open(proxy!.StreamUri(row.Track.Id, remote, row.Track.Size));
+            player.Open(proxy.StreamUri(row.Track.Id, remote, row.Track.Size));
             player.Play();
             PlayPauseButton.Content = "Ⅱ";
             playbackTimer.Start();
-            await LoadLyricsAsync(row);
+            await LoadLyricsAsync(row, generation);
         }
         catch (Exception ex) { StreamStatus.Text = T("STREAM ERROR"); MessageBox.Show(this, ex.Message, T("无法播放曲目"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
-    private async Task LoadLyricsAsync(TrackRow row)
+    private async Task LoadLyricsAsync(TrackRow row, int generation)
     {
+        if (!playbackGeneration.IsCurrent(generation)) return;
         lyrics.Clear();
         LyricsList.ItemsSource = null;
         LyricsEmpty.Visibility = Visibility.Visible;
@@ -275,7 +280,7 @@ public partial class MainWindow : Window
         try
         {
             var text = await lyricsCache.GetOrFetchAsync(row.Track.LyricsUrl, row.Track.LyricsETag, row.Track.LyricsLastModified, settings.LyricsCacheDirectory, () => dav.ReadLyricsAsync(new Uri(row.Track.LyricsUrl)));
-            if (text is null) return;
+            if (text is null || !playbackGeneration.IsCurrent(generation)) return;
             lyrics = LrcParser.Parse(text).ToList();
             LyricsList.ItemsSource = lyrics;
             LyricsEmpty.Visibility = lyrics.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -285,16 +290,18 @@ public partial class MainWindow : Window
 
     private void Player_MediaOpened(object? sender, EventArgs e)
     {
+        if (!ReferenceEquals(sender, player)) return;
         Dispatcher.Invoke(() =>
         {
+            if (!ReferenceEquals(sender, player)) return;
             var duration = player?.NaturalDuration.HasTimeSpan == true ? player.NaturalDuration.TimeSpan : TimeSpan.Zero;
             if (duration > TimeSpan.Zero) { PositionSlider.Maximum = duration.TotalSeconds; DurationText.Text = FormatTime(duration); }
             StreamStatus.Text = T("正在从 WebDAV 流式播放");
         });
     }
 
-    private void Player_MediaEnded(object? sender, EventArgs e) => Dispatcher.Invoke(() => { if (repeat && current is not null) _ = PlayAsync(current); else NextTrack(); });
-    private void Player_MediaFailed(object? sender, ExceptionEventArgs e) => Dispatcher.Invoke(() => { StreamStatus.Text = T("Windows Media Foundation 不支持此格式"); Toast(T("此格式或服务器 Range 响应无法由当前 Windows 解码器播放。")); });
+    private void Player_MediaEnded(object? sender, EventArgs e) => Dispatcher.Invoke(() => { if (!ReferenceEquals(sender, player)) return; if (repeat && current is not null) _ = PlayAsync(current); else NextTrack(); });
+    private void Player_MediaFailed(object? sender, ExceptionEventArgs e) => Dispatcher.Invoke(() => { if (!ReferenceEquals(sender, player)) return; StreamStatus.Text = T("Windows Media Foundation 不支持此格式"); Toast(T("此格式或服务器 Range 响应无法由当前 Windows 解码器播放。")); });
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
     {
@@ -442,13 +449,15 @@ public partial class MainWindow : Window
     private async Task SaveSettingsAsync() { await new SettingsStore(statePath).SaveAsync(settings); }
     private void ApplyTheme()
     {
-        var dark = settings.DarkTheme;
+        var mode = settings.ThemeMode is "light" or "dark" or "system" ? settings.ThemeMode : settings.DarkTheme ? "dark" : "light";
+        var dark = mode == "dark" || mode == "system" && SystemParameters.HighContrast == false && SystemColors.WindowColor.R < 128;
         Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#0B0E13" : "#F3F5F7"));
         Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#F0F2F5" : "#20262D"));
     }
 
     private async void MainWindow_Closed(object? sender, EventArgs e)
     {
+        playbackGeneration.Invalidate();
         playbackTimer.Stop();
         player?.Stop(); player?.Close();
         if (proxy is not null) await proxy.DisposeAsync();
