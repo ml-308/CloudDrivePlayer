@@ -14,7 +14,7 @@ namespace CloudDrivePlayer.App;
 
 public partial class MainWindow : Window
 {
-    private const string CurrentVersion = "0.1.2";
+    private const string CurrentVersion = "0.1.3";
     private readonly string statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CloudDrivePlayer", "settings.json");
     private readonly ObservableCollection<TrackRow> allTracks = new();
     private readonly ObservableCollection<TrackRow> visibleTracks = new();
@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private bool repeat;
     private bool shuffled;
     private bool draggingPosition;
+    private bool checkingUpdates;
     private int lastLyricIndex = -1;
 
     public MainWindow()
@@ -165,6 +166,7 @@ public partial class MainWindow : Window
     }
 
     private async void ScanButton_Click(object sender, RoutedEventArgs e) => await SynchronizeAsync(true);
+    private async void UpdateCheckButton_Click(object sender, RoutedEventArgs e) => await CheckUpdatesManuallyAsync();
 
     private async Task SynchronizeAsync(bool showFailure)
     {
@@ -407,10 +409,14 @@ public partial class MainWindow : Window
 
     private async Task CheckUpdatesManuallyAsync()
     {
+        if (checkingUpdates) return;
+        checkingUpdates = true;
+        UpdateCheckButton.IsEnabled = false;
+        UpdateCheckButton.Content = T("正在检查更新…");
         try
         {
             StatusText.Text = T("正在检查更新…");
-            if (string.IsNullOrWhiteSpace(settings.UpdateManifestUrl)) throw new InvalidOperationException("请先在设置中配置 HTTPS 更新清单地址。");
+            if (string.IsNullOrWhiteSpace(settings.UpdateManifestUrl)) throw new InvalidOperationException(T("请先在设置中配置 HTTPS 更新清单地址。"));
             var manifest = await new UpdateService().CheckAsync(settings, CurrentVersion, true);
             settings.LastUpdateCheck = DateTimeOffset.UtcNow;
             await SaveSettingsAsync();
@@ -419,6 +425,12 @@ public partial class MainWindow : Window
             StatusText.Text = T("更新检查完成");
         }
         catch (Exception ex) { StatusText.Text = T("更新检查失败"); MessageBox.Show(this, ex.Message, T("更新检查失败"), MessageBoxButton.OK, MessageBoxImage.Information); }
+        finally
+        {
+            checkingUpdates = false;
+            UpdateCheckButton.Content = T("检查更新");
+            UpdateCheckButton.IsEnabled = true;
+        }
     }
 
     private void ShowUpdate(UpdateManifest manifest)

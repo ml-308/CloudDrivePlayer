@@ -4,7 +4,7 @@ CloudDrive Player is a Windows-first WPF music player MVP for CloudDrive2's stan
 
 ## Current MVP status
 
-The solution builds without third-party NuGet packages. It contains a WPF UI, WebDAV PROPFIND scanner, incremental file metadata cache, ID3v2/MP3/FLAC/WAV technical metadata parsing, LRC parser with UTF-8/GBK detection, DPAPI-protected credentials, a local loopback streaming proxy, a package-free offline integration test harness, update-manifest validation, transactional Windows SQLite persistence, and configurable storage paths.
+The solution builds without third-party NuGet packages. It contains a WPF UI, WebDAV PROPFIND scanner, incremental file metadata cache, ID3v2/MP3/FLAC/WAV technical metadata parsing, LRC parser with UTF-8/GBK detection, DPAPI-protected credentials, a local loopback streaming proxy, a package-free offline integration test harness, update-manifest validation, transactional Windows SQLite persistence, configurable storage paths, and a manual update check action available from the main navigation.
 
 This is an MVP, not full feature parity with every acceptance item:
 
@@ -103,13 +103,13 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.2` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.3` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
 ```powershell
-git tag -a v0.1.2 -m "CloudDrive Player 0.1.2"
-git push origin v0.1.2
+git tag -a v0.1.3 -m "CloudDrive Player 0.1.3"
+git push origin v0.1.3
 ```
 
 The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.
@@ -157,7 +157,7 @@ Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
 - `streams` — reserved stream-buffer path (the current proxy streams directly)
 - `update-manifest.json` — reserved manifest cache path
 
-Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch.
+Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch. Click **Check for updates** in the left navigation to force an immediate HTTPS manifest check; the normal automatic interval is not required for this manual check.
 
 ## Tests currently included
 

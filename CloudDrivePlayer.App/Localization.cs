@@ -66,6 +66,7 @@ internal static class Localization
         ("连接测试失败", "Connection test failed"), ("WebDAV 测试", "WebDAV test"), ("WebDAV 连接成功", "WebDAV connected"),
         ("连接已建立，目录为空", "Connected; the folder is empty"), ("连接失败", "Connection failed"),
         ("正在检查更新…", "Checking for updates…"), ("更新检查完成", "Update check complete"), ("更新检查失败", "Update check failed"),
+        ("检查更新", "Check for updates"), ("及时检查新版本", "Check for updates"), ("请先在设置中配置 HTTPS 更新清单地址。", "Configure an HTTPS update manifest URL in Settings first."),
         ("检查完成", "Check complete"), ("曲目信息", "Track information"), ("未播放", "Nothing is playing"),
         ("设置已保存；路径已校验迁移，旧数据仍保留。", "Settings saved. Paths were migrated and the old data was retained."),
         ("设置未更改", "Settings unchanged"), ("无法播放曲目", "Unable to play track"),
