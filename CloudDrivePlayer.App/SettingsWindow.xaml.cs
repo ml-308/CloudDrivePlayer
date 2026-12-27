@@ -43,6 +43,7 @@ public partial class SettingsWindow : Window
         BuffersBox.Text = settings.DownloadBufferDirectory;
         ManifestCacheBox.Text = settings.ManifestCachePath;
         SecretPathBox.Text = settings.SecretFile;
+        StorageRootBox.Text = settings.DataDirectory;
         UpdatesCheck.IsChecked = settings.CheckUpdates;
         ManifestBox.Text = settings.UpdateManifestUrl;
         FrequencyBox.Text = settings.UpdateFrequencyHours.ToString();
@@ -52,6 +53,7 @@ public partial class SettingsWindow : Window
         LanguageBox.SelectedValue = language;
         changingLanguage = false;
         ApplyLanguage();
+        UpdateStoragePreview();
         Loaded += (_, _) => FitToWorkArea();
         if (focusConnection) Loaded += (_, _) => ServerBox.Focus();
     }
@@ -85,7 +87,7 @@ public partial class SettingsWindow : Window
         if (!string.IsNullOrWhiteSpace(server) && (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))) throw new InvalidOperationException("服务器地址必须以 https:// 或 http:// 开头。");
         if (!string.IsNullOrWhiteSpace(ManifestBox.Text) && (!Uri.TryCreate(ManifestBox.Text.Trim(), UriKind.Absolute, out var manifest) || manifest.Scheme != Uri.UriSchemeHttps)) throw new InvalidOperationException("更新清单必须使用 HTTPS。");
         string Absolute(string path) => Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(settingsRoot, path));
-        var data = Absolute(Result.DataDirectory);
+        var data = Absolute(StorageRootBox.Text);
         var cache = Absolute(CacheBox.Text.Trim());
         var database = Absolute(DatabaseBox.Text.Trim());
         var logs = Absolute(LogsBox.Text.Trim());
@@ -118,6 +120,7 @@ public partial class SettingsWindow : Window
         if (changingLanguage || LanguageBox.SelectedValue is not string selected || selected == language) return;
         language = selected;
         ApplyLanguage();
+        UpdateStoragePreview();
     }
 
     private TextBox? PathBox(string tag) => tag switch
@@ -145,7 +148,34 @@ public partial class SettingsWindow : Window
     {
         if (sender is not Button { Tag: string tag } || PathBox(tag) is not TextBox target) return;
         var dialog = new OpenFolderDialog { Title = T("选择目录"), InitialDirectory = InitialDirectory(target.Text, settingsRoot) };
-        if (dialog.ShowDialog(this) == true) target.Text = dialog.FolderName;
+        if (dialog.ShowDialog(this) == true) { target.Text = dialog.FolderName; UpdateStoragePreview(); }
+    }
+
+    private void BrowseStorageRootButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = T("选择存储根目录"), InitialDirectory = InitialDirectory(StorageRootBox.Text, settingsRoot) };
+        if (dialog.ShowDialog(this) != true) return;
+        var layout = StoragePathLayout.Apply(Result, dialog.FolderName);
+        StorageRootBox.Text = layout.DataDirectory;
+        DatabaseBox.Text = layout.DatabasePath;
+        CacheBox.Text = layout.CacheDirectory;
+        LogsBox.Text = layout.LogDirectory;
+        TempBox.Text = layout.TempDirectory;
+        CoversBox.Text = layout.CoverCacheDirectory;
+        LyricsBox.Text = layout.LyricsCacheDirectory;
+        BuffersBox.Text = layout.DownloadBufferDirectory;
+        ManifestCacheBox.Text = layout.ManifestCachePath;
+        SecretPathBox.Text = layout.SecretFile;
+        UpdateStoragePreview();
+    }
+
+    private void UpdateStoragePreview()
+    {
+        StoragePreviewText.Text = string.Join(Environment.NewLine,
+            $"{T("曲库数据库")}: {DatabaseBox.Text}",
+            $"{T("缓存与素材")}: {CacheBox.Text}",
+            $"{T("日志 / 临时 / 封面 / 歌词 / 流")}: {LogsBox.Text} · {TempBox.Text} · {CoversBox.Text} · {LyricsBox.Text} · {BuffersBox.Text}",
+            $"{T("更新清单 / 凭据")}: {ManifestCacheBox.Text} · {SecretPathBox.Text}");
     }
 
     private void BrowseRootButton_Click(object sender, RoutedEventArgs e)
@@ -187,7 +217,7 @@ public partial class SettingsWindow : Window
             CheckPathExists = true,
             AddExtension = false
         };
-        if (dialog.ShowDialog(this) == true) target.Text = dialog.FileName;
+        if (dialog.ShowDialog(this) == true) { target.Text = dialog.FileName; UpdateStoragePreview(); }
     }
 
     private async void TestButton_Click(object sender, RoutedEventArgs e)

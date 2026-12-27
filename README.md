@@ -28,7 +28,7 @@ C# with .NET 8 and WPF was selected over Rust/Tauri because Windows desktop inpu
 4. The initial metadata read requests at most bytes `0-262143` with HTTP Range. If the server ignores Range, metadata extraction is skipped rather than deliberately reading the complete audio object.
 5. HTTP Basic authentication is supported. Use HTTPS for credentials over the network. Password bytes are encrypted with Windows DPAPI and are not written into JSON settings.
 6. Automatic update checks wait eight seconds after startup, then obey a configurable interval. Failures are silent. The app never downloads or executes an installer. The update manifest needs HTTPS release/download pages and a 64-hex-character SHA-256 field.
-7. Storage defaults are located beneath `%LOCALAPPDATA%\CloudDrivePlayer`; each path may be edited. Moves are attempted as copy-to-staging, SHA-256 verification, and atomic rename. Existing target paths are never overwritten.
+7. Storage defaults are located beneath `%LOCALAPPDATA%\CloudDrivePlayer`. In Settings, choose one storage root to map the database, cache, logs, temporary files, artwork, lyrics, streams, update manifest and credentials together, or keep customizing individual paths. Saving migrates changed paths as one batch using staging copies, SHA-256 verification and rollback; existing targets are never overwritten.
 
 ## Architecture
 
@@ -103,13 +103,13 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.0` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.2` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
 ```powershell
-git tag -a v0.1.0 -m "CloudDrive Player 0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.2 -m "CloudDrive Player 0.1.2"
+git push origin v0.1.2
 ```
 
 The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.
@@ -157,7 +157,7 @@ Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
 - `streams` — reserved stream-buffer path (the current proxy streams directly)
 - `update-manifest.json` — reserved manifest cache path
 
-Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser, while local paths use native Windows file and folder pickers.
+Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch.
 
 ## Tests currently included
 

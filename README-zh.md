@@ -4,10 +4,10 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 
 ## 当前版本
 
-当前版本为 `0.1.1`。公开仓库、Windows 自包含安装包和 GitHub Release 位于：
+当前版本为 `0.1.2`。公开仓库、Windows 自包含安装包和 GitHub Release 位于：
 
 - 仓库：https://github.com/ml-308/CloudDrivePlayer
-- Release：https://github.com/ml-308/CloudDrivePlayer/releases/tag/v0.1.1
+- Release：https://github.com/ml-308/CloudDrivePlayer/releases/tag/v0.1.2
 
 安装包未签名，Windows SmartScreen 可能显示“未知发布者”提示。安装程序默认安装到当前用户的 `%LOCALAPPDATA%\Programs\CloudDrive Player`，不需要管理员权限。
 
@@ -22,8 +22,8 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 - 通过本地 `127.0.0.1` loopback Range proxy 将远端音频交给 WPF `MediaPlayer` 播放。
 - 支持搜索、收藏、最近播放、专辑/文件夹排序、播放队列操作、歌词显示和手动选择 LRC。
 - 设置页支持中文和 English 切换，语言会持久化到本地设置。
-- WebDAV 曲库根目录支持远端目录浏览和选择；本地数据库、缓存、日志、临时文件、封面、歌词、流缓冲、更新清单和凭据路径均支持原生选择器。
-- 路径迁移采用临时目录复制、SHA-256 校验和原子切换；不会覆盖已经存在的目标路径。
+- WebDAV 曲库根目录支持远端目录浏览和选择；本地数据库、缓存、日志、临时文件、封面、歌词、流缓冲、更新清单和凭据路径支持使用原生选择器逐项自定义。
+- 设置页可选择统一存储根目录，一次性为上述九项数据生成目标路径，也可继续逐项调整。保存时通过迁移批次复制、SHA-256 校验并提交配置；失败回滚，不覆盖已有目标。
 - 通过 HTTPS 更新清单检查新版本；应用只显示更新提示，不会静默下载或安装可执行文件。
 
 ## 重要限制
@@ -48,7 +48,7 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 4. 点击曲库根目录右侧的 **浏览…**，通过 WebDAV 目录浏览器双击进入目录并选择当前目录作为扫描根目录。该选择器只使用标准 `PROPFIND`，不会调用 CloudDrive2 未公开 API。
 5. 点击 **测试连接**，确认 WebDAV 可访问后保存设置。
 6. 点击主界面的 **同步**，等待扫描完成；双击歌曲即可开始播放。
-7. 需要更改本地数据库或缓存位置时，在设置页的 **Local Storage** 区域点击 **浏览…**，选择本机文件夹或文件路径。目标路径必须不存在或满足迁移规则，应用不会覆盖已有目标数据。
+7. 在设置页 **Local Storage** 区域的“批量自定义存储位置”中选择一个根目录，可一次性生成数据库、缓存、日志、临时、封面、歌词、流缓冲、更新清单及凭据目标路径；可在保存前继续逐项调整。保存时统一迁移，显示进度并验证文件；目标已存在会拒绝覆盖，失败则保留原设置和源数据。
 8. 在设置页顶部选择 **中文** 或 **English**，保存后主界面会使用对应语言。
 
 ## 数据和安全
@@ -110,7 +110,7 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub Actions 发布
 
-`.github/workflows/release.yml` 会在推送到 `main` 或 Pull Request 时恢复、构建并运行离线测试。推送稳定语义版本 tag（例如 `v0.1.0`）时，工作流会：
+`.github/workflows/release.yml` 会在推送到 `main` 或 Pull Request 时恢复、构建并运行离线测试。推送稳定语义版本 tag（例如 `v0.1.2`）时，工作流会：
 
 1. 在 Windows runner 上重新构建并运行测试。
 2. 发布自包含 `win-x64` 应用。
@@ -121,8 +121,8 @@ dotnet run --project CloudDrivePlayer.Tests
 手动发布示例：
 
 ```powershell
-git tag -a v0.1.1 -m "CloudDrive Player 0.1.1"
-git push origin v0.1.1
+git tag -a v0.1.2 -m "CloudDrive Player 0.1.2"
+git push origin v0.1.2
 ```
 
 ## 测试覆盖

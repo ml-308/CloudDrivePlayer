@@ -13,6 +13,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SemVer pre-release and ignored update policy", TestVersions),
     ("Playback queue navigation and repeat", TestPlaybackQueue),
     ("Library cache atomic round trip", TestLibraryStore),
+    ("Storage root maps all paths and preserves settings", TestStoragePathLayout),
     ("Storage migration copies and validates", TestMigration),
     ("Storage migration failure keeps source intact", TestMigrationRollback),
     ("Storage batch rolls back when settings commit fails", TestMigrationBatchRollback),
@@ -113,6 +114,21 @@ static async Task TestLibraryStore()
         Assert((await store.LoadAsync()).Count == 0, "empty library transaction should replace prior rows");
     }
     finally { Directory.Delete(dir, true); }
+}
+
+static Task TestStoragePathLayout()
+{
+    var root = Path.Combine(Path.GetTempPath(), "CloudDrivePlayer.StorageRoot");
+    var settings = new AppSettings { ServerUrl = "https://example.org/dav", RootPath = "/Music/", Username = "listener", TimeoutSeconds = 44, RetryCount = 4, ScanConcurrency = 6, UpdateManifestUrl = "https://example.org/manifest.json", UpdateFrequencyHours = 36, Language = "en-US", DarkTheme = false };
+    var layout = StoragePathLayout.Apply(settings, root);
+    Assert(layout.DataDirectory == Path.GetFullPath(root), "data root should normalize to an absolute path");
+    Assert(layout.DatabasePath == Path.Combine(root, "library.sqlite3") && layout.CacheDirectory == Path.Combine(root, "cache"), "database and cache should use the default layout");
+    Assert(layout.LogDirectory == Path.Combine(root, "logs") && layout.TempDirectory == Path.Combine(root, "temp"), "logs and temporary files should use the default layout");
+    Assert(layout.CoverCacheDirectory == Path.Combine(root, "covers") && layout.LyricsCacheDirectory == Path.Combine(root, "lyrics") && layout.DownloadBufferDirectory == Path.Combine(root, "streams"), "media directories should use the default layout");
+    Assert(layout.ManifestCachePath == Path.Combine(root, "update-manifest.json") && layout.SecretFile == Path.Combine(root, "credentials.dpapi"), "manifest and credentials should use the default layout");
+    Assert(layout.ServerUrl == settings.ServerUrl && layout.RootPath == settings.RootPath && layout.Username == settings.Username && layout.TimeoutSeconds == settings.TimeoutSeconds && layout.RetryCount == settings.RetryCount && layout.ScanConcurrency == settings.ScanConcurrency, "connection settings should remain unchanged");
+    Assert(layout.UpdateManifestUrl == settings.UpdateManifestUrl && layout.UpdateFrequencyHours == settings.UpdateFrequencyHours && layout.Language == settings.Language && !layout.DarkTheme, "appearance and update settings should remain unchanged");
+    return Task.CompletedTask;
 }
 
 static async Task TestMigration()
