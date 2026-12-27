@@ -4,16 +4,16 @@ CloudDrive Player is a Windows-first WPF music player MVP for CloudDrive2's stan
 
 ## Current MVP status
 
-The solution builds without third-party NuGet packages. It contains a WPF UI, WebDAV PROPFIND scanner, incremental file metadata cache, ID3v2/MP3/FLAC/WAV technical metadata parsing, LRC parser with UTF-8/GBK detection, DPAPI-protected credentials, a local loopback streaming proxy, a package-free offline integration test harness, update-manifest validation, transactional Windows SQLite persistence, and configurable storage paths.
+The solution builds without third-party NuGet packages. It contains a WPF UI, WebDAV PROPFIND scanner, incremental file metadata cache, ID3v2/MP3/FLAC/WAV technical metadata parsing, LRC parser with UTF-8/GBK detection, DPAPI-protected credentials, a local loopback streaming proxy, a package-free offline integration test harness, update-manifest validation, transactional Windows SQLite persistence, configurable storage paths, and a manual update check action available from the main navigation.
 
 This is an MVP, not full feature parity with every acceptance item:
 
 - The library uses Windows' built-in `winsqlite3.dll` through a small P/Invoke boundary, with WAL mode and transactional full-catalog replacement. It avoids an extra package but requires Windows 10 or later.
 - WPF `MediaPlayer` uses Windows Media Foundation. It can play formats supported by the installed Windows codecs; MP3 and WAV are the most reliable baseline. FLAC support depends on Windows codec availability. M4A/AAC availability varies. OGG/Opus is not guaranteed. Add LibVLCSharp (with a packaged VLC runtime) or another audited streaming decoder to guarantee the requested format matrix. NuGet access was unavailable in the implementation environment, so no such runtime was bundled.
-- The player has in-app transport and Windows media-key shortcuts. Native SMTC metadata publication is not included yet; use a Windows App SDK `SystemMediaTransportControls` adapter or Win32/WinRT bridge in a production iteration.
-- The UI has a dark theme; the settings checkbox can persist a theme preference, but the light palette is not fully implemented yet. The lyric list follows the current timed line and supports manual LRC selection.
-- Artwork extraction and online metadata scraping are intentionally disabled. Track duration and technical metadata are partially available from MP3 headers; other formats fall back to filename and PROPFIND attributes.
-- The optional loopback endpoint is bound to 127.0.0.1, has a random session token and forwards byte ranges. It currently serves an audio resource selected by a player-generated local URL; expose it to other applications only when explicitly enabled in a production settings UI.
+- The player has in-app transport and Windows media-key shortcuts. Native SMTC session publication and system media-key routing are not implemented yet. `IPlaybackOutput` / `ILocalRangeOutput` contracts now define a Core-side extension seam; the WPF host still uses Media Foundation.
+- Settings offer light, dark and system-derived palette modes, but this is not yet a complete tokenized palette: many XAML surfaces still use fixed brushes. Artwork-driven accents and contrast calculation are not implemented.
+- MP3 ID3v2/ID3v1 text and basic MPEG technical fields, FLAC STREAMINFO and WAV technical headers are read from provided bytes. FLAC Vorbis comments/PICTURE and M4A `covr` are not implemented; no cover extraction is enabled. Online scraping remains off.
+- The loopback Range proxy starts lazily on first playback and binds to 127.0.0.1 with a random session token. It is not exposed as a separately configurable third-party output service; that opt-in settings surface remains future work.
 - The app and the catalog store currently run on Windows only. The core targets .NET 8 but uses the system `winsqlite3.dll`; the credential-store type also uses Windows DPAPI.
 
 ## Technology selection
@@ -27,8 +27,8 @@ C# with .NET 8 and WPF was selected over Rust/Tauri because Windows desktop inpu
 3. Only `.mp3`, `.flac`, `.m4a`, `.aac`, `.wav`, `.ogg`, `.opus`, and same-name `.lrc` files are included. Other files are ignored without GET requests.
 4. The initial metadata read requests at most bytes `0-262143` with HTTP Range. If the server ignores Range, metadata extraction is skipped rather than deliberately reading the complete audio object.
 5. HTTP Basic authentication is supported. Use HTTPS for credentials over the network. Password bytes are encrypted with Windows DPAPI and are not written into JSON settings.
-6. Automatic update checks wait eight seconds after startup, then obey a configurable interval. Failures are silent. The app never downloads or executes an installer. The update manifest needs HTTPS release/download pages and a 64-hex-character SHA-256 field.
-7. Storage defaults are located beneath `%LOCALAPPDATA%\CloudDrivePlayer`; each path may be edited. Moves are attempted as copy-to-staging, SHA-256 verification, and atomic rename. Existing target paths are never overwritten.
+6. Automatic update checks wait eight seconds after startup, then obey a configurable interval. With no custom URL configured, updates come from this repository's GitHub Releases API; an HTTPS manifest URL is optional. The app validates the stable release tag, exact release and x64 installer URLs, and GitHub's SHA-256 asset digest, then only shows a prompt—it never downloads or executes an installer.
+7. Storage defaults are located beneath `%LOCALAPPDATA%\CloudDrivePlayer`. In Settings, choose one storage root to map the database, cache, logs, temporary files, artwork, lyrics, streams, update manifest and credentials together, or keep customizing individual paths. Saving migrates changed paths as one batch using staging copies, SHA-256 verification and rollback; existing targets are never overwritten.
 
 ## Architecture
 
@@ -58,7 +58,7 @@ CloudDrivePlayer.Tests
 1. Startup loads the local catalog before any network call.
 2. User starts a scan; the scanner uses `PROPFIND` on the configured root and each discovered child directory, only entering allowed collections.
 3. For each audio response, matching `size + ETag + Last-Modified` preserves cached metadata. Changed objects trigger one bounded `Range: bytes=0-262143` request. Audio bytes are not enumerated into files.
-4. Only `.lrc` entries with the same base filename and parent are associated. LRC reads are capped at 2 MiB and cached by URL + ETag + Last-Modified.
+4. For MP3 only, a separate exact 128-byte tail Range is requested for the ID3v1 footer. Other formats do not receive a tail read. Only `.lrc` entries with the same base filename and parent are associated; LRC reads are capped at 2 MiB and cached by URL + ETag + Last-Modified.
 5. Playback opens a loopback URL. The proxy requests ranged content upstream and copies response bytes with backpressure, rather than downloading a whole track first.
 6. Settings changes stage copies, verify hashes, then update the settings file atomically. The old storage directory is intentionally retained as rollback/recovery material.
 7. Update checking runs off the UI path after a delay. It only presents a prompt; it does not download or install executables.
@@ -103,13 +103,13 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.0` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.5` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
 ```powershell
-git tag -a v0.1.0 -m "CloudDrive Player 0.1.0"
-git push origin v0.1.0
+git tag -a v0.1.5 -m "CloudDrive Player 0.1.5"
+git push origin v0.1.5
 ```
 
 The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.
@@ -119,7 +119,7 @@ The release workflow must finish successfully before the installer is available 
 In CloudDrive2, enable its standard WebDAV service and use the server's displayed WebDAV endpoint. Enter that endpoint in **Settings → WebDAV connection**, then configure:
 
 - Server URL: for example `https://your-cloud.example/dav/` (use the exact endpoint shown by CloudDrive2)
-- Root directory: the music folder to index, such as `/Music/`
+- Root directory: click **Browse…** beside the root path, use the WebDAV directory browser, and choose the music folder to index
 - Username/password: the WebDAV credentials; the password is stored using DPAPI
 - Timeout/retry/concurrency: default 30 seconds, 2 retries, 3 concurrent metadata reads
 - Excluded child folders: comma-separated names relative to the selected root, such as `Podcast, Archive`
@@ -157,7 +157,7 @@ Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
 - `streams` — reserved stream-buffer path (the current proxy streams directly)
 - `update-manifest.json` — reserved manifest cache path
 
-Path changes are saved for the next startup. The migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The settings dialog currently offers text path fields; storage migration UX and per-item progress reporting need additional production polish.
+Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch. Click **Check for updates** in the left navigation to check the official GitHub Release immediately without configuring a URL. An optional custom HTTPS manifest URL can be entered in Settings to use a different update source; automatic checks use the same source. UTF-8 percent-encoded WebDAV filenames are decoded for readable track titles and lyrics matching.
 
 ## Tests currently included
 

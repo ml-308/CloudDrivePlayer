@@ -12,7 +12,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("MP3 and FLAC technical metadata parsing", TestAudioMetadata),
     ("SemVer pre-release and ignored update policy", TestVersions),
     ("Playback queue navigation and repeat", TestPlaybackQueue),
+    ("Playback generation gate rejects stale events", TestPlaybackGeneration),
     ("Library cache atomic round trip", TestLibraryStore),
+    ("Storage root maps all paths and preserves settings", TestStoragePathLayout),
     ("Storage migration copies and validates", TestMigration),
     ("Storage migration failure keeps source intact", TestMigrationRollback),
     ("Storage batch rolls back when settings commit fails", TestMigrationBatchRollback),
@@ -24,6 +26,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Scanner uses PROPFIND and bounded Range only", TestScanTraffic),
     ("Metadata cache hit avoids repeated audio reads", TestScanCache),
     ("Update check failure is silent and bounded", TestUpdateFailure),
+    ("Official GitHub release is checked when the URL is empty", TestOfficialUpdateSource),
+    ("Official release requires a matching stable installer and SHA-256", TestOfficialUpdateValidation),
     ("Valid update manifests prompt and are cached", TestUpdatePrompt),
     ("Invalid update manifests fail silently on automatic checks", TestMalformedUpdateSilent),
     ("Update manifest needs HTTPS and SHA-256", TestUpdateManifestPolicy)
@@ -38,7 +42,8 @@ Console.WriteLine($"\n{tests.Length - failures.Count}/{tests.Length} checks pass
 return failures.Count == 0 ? 0 : 1;
 
 static void Assert(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
-static string TemporaryDirectory() { var path = Path.Combine(Path.GetTempPath(), "CloudDrivePlayer.Tests", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(path); return path; }
+static string TemporaryDirectory() { var path = Path.Combine(AppContext.BaseDirectory, "test-temp", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(path); return path; }
+static void DeleteTestDirectory(string path) { if (Directory.Exists(path)) Directory.Delete(path, true); }
 
 static Task TestLrc()
 {
@@ -72,11 +77,25 @@ static Task TestPlaybackQueue()
     return Task.CompletedTask;
 }
 
+static Task TestPlaybackGeneration()
+{
+    var gate = new PlaybackGenerationGate();
+    var first = gate.Begin();
+    var second = gate.Begin();
+    Assert(!gate.IsCurrent(first) && gate.IsCurrent(second), "new track should invalidate pending previous-track work");
+    gate.Invalidate();
+    Assert(!gate.IsCurrent(second), "closing playback should invalidate pending asynchronous work");
+    return Task.CompletedTask;
+}
+
 static Task TestAudioMetadata()
 {
     var mp3 = new byte[] { 0xFF, 0xFB, 0x90, 0x64 };
     var parsedMp3 = MetadataReader.Read(mp3, "fallback.mp3", 320_000);
     Assert(parsedMp3.Bitrate == 128_000 && parsedMp3.SampleRate == 44100 && parsedMp3.DurationMilliseconds == 20_000, "MP3 header should expose bitrate, sample rate and estimated duration");
+    var id3v1 = new byte[128]; Encoding.ASCII.GetBytes("TAG").CopyTo(id3v1, 0); Encoding.Latin1.GetBytes("Tail title").CopyTo(id3v1, 3); Encoding.Latin1.GetBytes("Tail artist").CopyTo(id3v1, 33); Encoding.Latin1.GetBytes("Tail album").CopyTo(id3v1, 63);
+    var parsedId3v1 = MetadataReader.Read(Array.Empty<byte>(), "fallback.mp3", 128, id3v1);
+    Assert(parsedId3v1.Title == "Tail title" && parsedId3v1.Artist == "Tail artist" && parsedId3v1.Album == "Tail album", "ID3v1 footer metadata should be decoded when supplied as a tail range");
     var flac = new byte[42]; Encoding.ASCII.GetBytes("fLaC").CopyTo(flac, 0); flac[4] = 0x80; flac[5] = 0; flac[6] = 0; flac[7] = 34;
     var sampleRate = 44100UL; var totalSamples = 44100UL * 20; var packed = sampleRate << 44 | totalSamples; System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(flac.AsSpan(18, 8), packed);
     var parsedFlac = MetadataReader.Read(flac, "sample.flac", 5000);
@@ -112,7 +131,22 @@ static async Task TestLibraryStore()
         await store.SaveAsync(Array.Empty<Track>());
         Assert((await store.LoadAsync()).Count == 0, "empty library transaction should replace prior rows");
     }
-    finally { Directory.Delete(dir, true); }
+    finally { DeleteTestDirectory(dir); }
+}
+
+static Task TestStoragePathLayout()
+{
+    var root = Path.Combine(Path.GetTempPath(), "CloudDrivePlayer.StorageRoot");
+    var settings = new AppSettings { ServerUrl = "https://example.org/dav", RootPath = "/Music/", Username = "listener", TimeoutSeconds = 44, RetryCount = 4, ScanConcurrency = 6, UpdateManifestUrl = "https://example.org/manifest.json", UpdateFrequencyHours = 36, Language = "en-US", DarkTheme = false };
+    var layout = StoragePathLayout.Apply(settings, root);
+    Assert(layout.DataDirectory == Path.GetFullPath(root), "data root should normalize to an absolute path");
+    Assert(layout.DatabasePath == Path.Combine(root, "library.sqlite3") && layout.CacheDirectory == Path.Combine(root, "cache"), "database and cache should use the default layout");
+    Assert(layout.LogDirectory == Path.Combine(root, "logs") && layout.TempDirectory == Path.Combine(root, "temp"), "logs and temporary files should use the default layout");
+    Assert(layout.CoverCacheDirectory == Path.Combine(root, "covers") && layout.LyricsCacheDirectory == Path.Combine(root, "lyrics") && layout.DownloadBufferDirectory == Path.Combine(root, "streams"), "media directories should use the default layout");
+    Assert(layout.ManifestCachePath == Path.Combine(root, "update-manifest.json") && layout.SecretFile == Path.Combine(root, "credentials.dpapi"), "manifest and credentials should use the default layout");
+    Assert(layout.ServerUrl == settings.ServerUrl && layout.RootPath == settings.RootPath && layout.Username == settings.Username && layout.TimeoutSeconds == settings.TimeoutSeconds && layout.RetryCount == settings.RetryCount && layout.ScanConcurrency == settings.ScanConcurrency, "connection settings should remain unchanged");
+    Assert(layout.UpdateManifestUrl == settings.UpdateManifestUrl && layout.UpdateFrequencyHours == settings.UpdateFrequencyHours && layout.Language == settings.Language && !layout.DarkTheme, "appearance and update settings should remain unchanged");
+    return Task.CompletedTask;
 }
 
 static async Task TestMigration()
@@ -128,7 +162,7 @@ static async Task TestMigration()
         Assert(progress.Last() == 1, "migration should report completion");
         Assert(File.Exists(Path.Combine(source, "nested", "a.txt")), "source should remain until app restarts and new location is validated");
     }
-    finally { Directory.Delete(dir, true); }
+    finally { DeleteTestDirectory(dir); }
 }
 
 static async Task TestMigrationRollback()
@@ -145,7 +179,7 @@ static async Task TestMigrationRollback()
         Assert(await File.ReadAllTextAsync(Path.Combine(destination, "keep.txt")) == "keep", "destination remains untouched");
         Assert(!Directory.EnumerateDirectories(dir).Any(path => Path.GetFileName(path).Contains("migrating-")), "failed stage is rolled back");
     }
-    finally { Directory.Delete(dir, true); }
+    finally { DeleteTestDirectory(dir); }
 }
 
 static async Task TestMigrationBatchRollback()
@@ -164,7 +198,7 @@ static async Task TestMigrationBatchRollback()
         Assert(Directory.Exists(source) && File.Exists(Path.Combine(source, "data.txt")), "old storage must remain intact");
         Assert(!Directory.Exists(target), "new destination is removed on commit failure");
     }
-    finally { Directory.Delete(dir, true); }
+    finally { DeleteTestDirectory(dir); }
 }
 
 static async Task TestMigrationProgressAfterCommit()
@@ -183,7 +217,7 @@ static async Task TestMigrationProgressAfterCommit()
         catch (IOException ex) when (ex.Message == "progress callback failed") { }
         Assert(committed && File.Exists(Path.Combine(target, "data.txt")), "a callback failure after commit must not roll back committed destinations");
     }
-    finally { Directory.Delete(dir, true); }
+    finally { DeleteTestDirectory(dir); }
 }
 
 static Task TestBasicAuthRequiresHttps()
@@ -240,11 +274,12 @@ static async Task TestScanTraffic()
     using var client = new WebDavClient(SettingsFor(fake.Url));
     var result = await new LibraryScanner(client).ScanAsync(Array.Empty<Track>());
     Assert(result.Tracks.Count == 1, "only supported audio should be indexed");
-    Assert(fake.GetAudioCount == 1 && fake.LastRange == "bytes=0-262143", "metadata read must be a bounded range request");
+    Assert(fake.GetAudioCount == 2 && fake.SeenRanges.SequenceEqual(new string?[] { "bytes=0-262143", "bytes=999872-999999" }), "metadata reads must use bounded header and ID3v1 footer ranges");
     Assert(fake.FullAudioGets == 0, "no whole-audio GET should be issued");
     Assert(fake.LyricsGets == 0, "lyric bytes should only be fetched on playback, not during scanning");
     Assert(fake.SeenMethods.Count(method => method == "PROPFIND") == 1, "scan should list via PROPFIND");
     Assert(result.Tracks[0].LyricsUrl is not null, "same-name LRC should be linked");
+    Assert(result.Tracks[0].FileName == "天空.mp3" && result.Tracks[0].Title == "Tail title" && result.Tracks[0].RelativePath == "天空.mp3", "percent-encoded UTF-8 WebDAV filenames and ID3v1 metadata should be decoded for display");
 }
 
 static async Task TestScanCache()
@@ -255,6 +290,7 @@ static async Task TestScanCache()
     var reads = fake.GetAudioCount;
     var second = await new LibraryScanner(client).ScanAsync(first.Tracks);
     Assert(second.Tracks.Count == 1 && fake.GetAudioCount == reads, "matching size/ETag/Last-Modified avoids repeated metadata reads");
+    Assert(second.Tracks[0].Title == "Tail title" && second.Tracks[0].FileName == "天空.mp3", "unchanged cached tracks should preserve tag metadata and migrate encoded filenames");
 }
 
 static async Task TestUpdateFailure()
@@ -262,6 +298,60 @@ static async Task TestUpdateFailure()
     var settings = new AppSettings { UpdateManifestUrl = "https://127.0.0.1:1/manifest.json" };
     var result = await new UpdateService().CheckAsync(settings, "1.0.0", false);
     Assert(result is null, "automatic network failure should produce no prompt");
+}
+
+static async Task TestOfficialUpdateSource()
+{
+    var handler = new FixedResponseHandler(HttpStatusCode.OK, OfficialReleaseJson());
+    var manifest = await new UpdateService(handler).CheckAsync(new AppSettings { ManifestCachePath = "" }, "1.0.0", true);
+    Assert(handler.RequestUri?.AbsoluteUri == "https://api.github.com/repos/ml-308/CloudDrivePlayer/releases/latest", "empty manifest URL should use the official GitHub latest-release endpoint");
+    Assert(handler.UserAgent?.Contains("CloudDrivePlayer/0.1.5", StringComparison.Ordinal) == true, "GitHub API request should have an identifying User-Agent");
+    Assert(handler.Accept?.Contains("application/vnd.github+json", StringComparison.Ordinal) == true, "GitHub API request should accept its JSON media type");
+    Assert(manifest?.Version == "1.2.0" && manifest.Sha256 == new string('b', 64), "official release should become a validated update prompt");
+}
+
+static async Task TestOfficialUpdateValidation()
+{
+    var invalidResponses = new[]
+    {
+        OfficialReleaseJson(includeDigest: false),
+        OfficialReleaseJson(digest: "sha256:not-a-64-character-hash"),
+        OfficialReleaseJson(downloadUrl: "http://github.com/ml-308/CloudDrivePlayer/releases/download/v1.2.0/CloudDrivePlayer-Setup-1.2.0-win-x64.exe"),
+        OfficialReleaseJson(downloadUrl: "https://github.com.attacker.example/ml-308/CloudDrivePlayer/releases/download/v1.2.0/CloudDrivePlayer-Setup-1.2.0-win-x64.exe"),
+        OfficialReleaseJson(downloadUrl: "https://github.com/ml-308/CloudDrivePlayer/releases/download/v1.2.0/CloudDrivePlayer-Setup-1.2.0-win-arm64.exe"),
+        OfficialReleaseJson(assetName: "CloudDrivePlayer-Setup-1.2.0-win-arm64.exe"),
+        OfficialReleaseJson(releaseUrl: "http://github.com/ml-308/CloudDrivePlayer/releases/tag/v1.2.0"),
+        OfficialReleaseJson(prerelease: true),
+        OfficialReleaseJson(tag: "v1.2.0-rc.1")
+    };
+    foreach (var json in invalidResponses)
+    {
+        try
+        {
+            await new UpdateService(new FixedResponseHandler(HttpStatusCode.OK, json)).CheckAsync(new AppSettings(), "1.0.0", true);
+            throw new InvalidOperationException("invalid official release metadata should fail validation");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("更新检查失败", StringComparison.Ordinal)) { }
+    }
+}
+
+static string OfficialReleaseJson(string tag = "v1.2.0", string? downloadUrl = null, string? digest = null, string assetName = "CloudDrivePlayer-Setup-1.2.0-win-x64.exe", bool prerelease = false, bool includeDigest = true, string? releaseUrl = null)
+{
+    var resolvedDownloadUrl = downloadUrl ?? $"https://github.com/ml-308/CloudDrivePlayer/releases/download/{tag}/{assetName}";
+    var resolvedDigest = digest ?? $"sha256:{new string('b', 64)}";
+    var assets = includeDigest
+        ? JsonSerializer.SerializeToElement(new[] { new { name = assetName, browser_download_url = resolvedDownloadUrl, digest = resolvedDigest } })
+        : JsonSerializer.SerializeToElement(new[] { new { name = assetName, browser_download_url = resolvedDownloadUrl } });
+    return JsonSerializer.Serialize(new
+    {
+        tag_name = tag,
+        html_url = releaseUrl ?? $"https://github.com/ml-308/CloudDrivePlayer/releases/tag/{tag}",
+        published_at = "2026-12-26T00:00:00Z",
+        body = "Official release",
+        draft = false,
+        prerelease,
+        assets
+    });
 }
 
 static async Task TestUpdatePrompt()
@@ -275,10 +365,11 @@ static async Task TestUpdatePrompt()
         var cache = Path.Combine(dir, "manifest.json");
         var settings = new AppSettings { UpdateManifestUrl = "https://updates.example.org/manifest.json", ManifestCachePath = cache };
         var manifest = await new UpdateService(handler).CheckAsync(settings, "1.0.0", true);
+        Assert(handler.RequestUri?.AbsoluteUri == settings.UpdateManifestUrl, "configured custom manifest URL should remain the update source");
         Assert(manifest?.Version == "1.2.0", "new valid manifest should surface a prompt payload");
         Assert(File.Exists(cache) && (await File.ReadAllTextAsync(cache)).Contains("1.2.0"), "manifest cache should be written atomically");
     }
-    finally { Directory.Delete(dir, true); }
+    finally { DeleteTestDirectory(dir); }
 }
 
 static async Task TestMalformedUpdateSilent()
@@ -306,7 +397,17 @@ sealed class InlineProgress(Action<double> report) : IProgress<double> { public 
 
 sealed class FixedResponseHandler(HttpStatusCode status, string content) : HttpMessageHandler
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") });
+    public Uri? RequestUri { get; private set; }
+    public string? UserAgent { get; private set; }
+    public string? Accept { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        RequestUri = request.RequestUri;
+        UserAgent = request.Headers.UserAgent.ToString();
+        Accept = request.Headers.Accept.ToString();
+        return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") });
+    }
 }
 
 sealed class NonSeekableReadStream(byte[] bytes) : Stream
@@ -336,6 +437,7 @@ sealed class FakeDavServer : IAsyncDisposable
     public int FullAudioGets;
     public int LyricsGets;
     public string? LastRange;
+    public List<string?> SeenRanges { get; } = new();
 
     public FakeDavServer()
     {
@@ -381,7 +483,7 @@ sealed class FakeDavServer : IAsyncDisposable
                 lock (SeenMethods) SeenMethods.Add(method);
                 if (method == "PROPFIND")
                 {
-                    const string xml = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/music/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/song.mp3</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1000000</d:getcontentlength><d:getlastmodified>Tue, 01 Jan 2024 00:00:00 GMT</d:getlastmodified><d:getetag>\"one\"</d:getetag><d:getcontenttype>audio/mpeg</d:getcontenttype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/song.lrc</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>16</d:getcontentlength><d:getetag>\"lyrics\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/readme.pdf</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1024</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+                    const string xml = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/music/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/%E5%A4%A9%E7%A9%BA.mp3</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1000000</d:getcontentlength><d:getlastmodified>Tue, 01 Jan 2024 00:00:00 GMT</d:getlastmodified><d:getetag>\"one\"</d:getetag><d:getcontenttype>audio/mpeg</d:getcontenttype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/%E5%A4%A9%E7%A9%BA.lrc</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>16</d:getcontentlength><d:getetag>\"lyrics\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/readme.pdf</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1024</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
                     await RespondAsync(stream, 207, "Multi-Status", "application/xml", Encoding.UTF8.GetBytes(xml));
                     return;
                 }
@@ -395,11 +497,17 @@ sealed class FakeDavServer : IAsyncDisposable
                 {
                     GetAudioCount++;
                     LastRange = headers.GetValueOrDefault("Range");
+                    lock (SeenRanges) SeenRanges.Add(LastRange);
                     if (string.IsNullOrWhiteSpace(LastRange))
                     {
                         FullAudioGets++;
                         await RespondAsync(stream, 200, "OK", "audio/mpeg", new byte[1_000_000]);
                         return;
+                    }
+                    if (headers.TryGetValue("Range", out var requested) && requested.StartsWith("bytes=999872-999999", StringComparison.Ordinal))
+                    {
+                        var tail = new byte[128]; Encoding.ASCII.GetBytes("TAG").CopyTo(tail, 0); Encoding.ASCII.GetBytes("Tail title").CopyTo(tail, 3); Encoding.ASCII.GetBytes("Tail artist").CopyTo(tail, 33); Encoding.ASCII.GetBytes("Tail album").CopyTo(tail, 63);
+                        await RespondAsync(stream, 206, "Partial Content", "audio/mpeg", tail, "Content-Range: bytes 999872-999999/1000000\r\nAccept-Ranges: bytes\r\n"); return;
                     }
                     var bytes = new byte[32]; bytes[0] = 0xFF; bytes[1] = 0xFB; bytes[2] = 0x90; bytes[3] = 0x64;
                     await RespondAsync(stream, 206, "Partial Content", "audio/mpeg", bytes, "Content-Range: bytes 0-31/1000000\r\nAccept-Ranges: bytes\r\n");

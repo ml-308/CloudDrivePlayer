@@ -14,7 +14,7 @@ namespace CloudDrivePlayer.App;
 
 public partial class MainWindow : Window
 {
-    private const string CurrentVersion = "0.1.0";
+    private const string CurrentVersion = "0.1.5";
     private readonly string statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CloudDrivePlayer", "settings.json");
     private readonly ObservableCollection<TrackRow> allTracks = new();
     private readonly ObservableCollection<TrackRow> visibleTracks = new();
@@ -32,7 +32,9 @@ public partial class MainWindow : Window
     private bool repeat;
     private bool shuffled;
     private bool draggingPosition;
+    private bool checkingUpdates;
     private int lastLyricIndex = -1;
+    private readonly PlaybackGenerationGate playbackGeneration = new();
 
     public MainWindow()
     {
@@ -44,10 +46,34 @@ public partial class MainWindow : Window
         Closed += MainWindow_Closed;
     }
 
+    private string T(string text) => Localization.Translate(text, settings.Language);
+
+    private void ApplyLanguage()
+    {
+        RefreshList();
+        Localization.Apply(this, settings.Language);
+        RefreshLibraryStats();
+    }
+
+    private void FitToWorkArea()
+    {
+        var workArea = SystemParameters.WorkArea;
+        var maximumWidth = Math.Max(720, workArea.Width - 16);
+        var maximumHeight = Math.Max(480, workArea.Height - 16);
+        MinWidth = Math.Min(960, maximumWidth);
+        MinHeight = Math.Min(620, maximumHeight);
+        Width = Math.Min(Width, maximumWidth);
+        Height = Math.Min(Height, maximumHeight);
+        Left = workArea.Left + Math.Max(0, (workArea.Width - Width) / 2);
+        Top = workArea.Top + Math.Max(0, (workArea.Height - Height) / 2);
+    }
+
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        FitToWorkArea();
         Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
         settings = await new SettingsStore(statePath).LoadAsync();
+        settings.Language = string.Equals(settings.Language, "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "zh-CN";
         NormalizeStoragePaths();
         ApplyTheme();
         EnsureDirectories();
@@ -57,9 +83,10 @@ public partial class MainWindow : Window
         RefreshLibraryStats();
         if (!string.IsNullOrWhiteSpace(settings.ServerUrl))
         {
-            ConnectionText.Text = $"{settings.ServerUrl}\n{settings.RootPath}";
+            ConnectionText.Text = $"{settings.ServerUrl}{Environment.NewLine}{settings.RootPath}";
             _ = SynchronizeAsync(false);
         }
+        ApplyLanguage();
         if (settings.CheckUpdates) _ = DelayedUpdateCheckAsync();
     }
 
@@ -90,7 +117,14 @@ public partial class MainWindow : Window
 
     private async Task OpenSettingsAsync(bool focusConnection)
     {
-        var dialog = new SettingsWindow(settings, focusConnection, CheckUpdatesForSettingsAsync, Path.GetDirectoryName(statePath)!, value => StatusText.Text = value) { Owner = this };
+        var savedPassword = "";
+        try
+        {
+            var secretPath = GetSecretPath(settings);
+            if (File.Exists(secretPath)) savedPassword = secrets.Load(secretPath);
+        }
+        catch { }
+        var dialog = new SettingsWindow(settings, focusConnection, CheckUpdatesForSettingsAsync, Path.GetDirectoryName(statePath)!, value => StatusText.Text = value, savedPassword) { Owner = this };
         if (dialog.ShowDialog() != true) return;
         var updated = dialog.Result;
         try
@@ -117,32 +151,34 @@ public partial class MainWindow : Window
             settings = updated;
             EnsureDirectories();
             store = new LibraryStore(settings.DatabasePath);
-            ConnectButton.Content = string.IsNullOrWhiteSpace(settings.ServerUrl) ? "连接" : "已配置";
-            ConnectionText.Text = string.IsNullOrWhiteSpace(settings.ServerUrl) ? "Not connected" : $"{settings.ServerUrl}\n{settings.RootPath}";
+            ConnectButton.Content = string.IsNullOrWhiteSpace(settings.ServerUrl) ? T("连接") : T("已配置");
+            ConnectionText.Text = string.IsNullOrWhiteSpace(settings.ServerUrl) ? T("尚未连接") : $"{settings.ServerUrl}{Environment.NewLine}{settings.RootPath}";
             ApplyTheme();
+            ApplyLanguage();
             if (proxy is not null) { await proxy.DisposeAsync(); proxy = null; }
             if (dav is not null) { dav.Dispose(); dav = null; }
             if (dialog.TestConnection) await TestConnectionAsync();
-            Toast("设置已保存；路径已校验迁移，旧数据仍保留。 ");
+            Toast(T("设置已保存；路径已校验迁移，旧数据仍保留。 "));
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"保存或迁移未完成，原设置保持不变。\n\n{ex.Message}", "设置未更改", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, $"{T("保存或迁移未完成，原设置保持不变。")}{Environment.NewLine}{Environment.NewLine}{ex.Message}", T("设置未更改"), MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
     private async void ScanButton_Click(object sender, RoutedEventArgs e) => await SynchronizeAsync(true);
+    private async void UpdateCheckButton_Click(object sender, RoutedEventArgs e) => await CheckUpdatesManuallyAsync();
 
     private async Task SynchronizeAsync(bool showFailure)
     {
         if (!await EnsureClientAsync()) return;
         ScanButton.IsEnabled = false;
-        StatusText.Text = "正在同步…";
+        StatusText.Text = T("正在同步…");
         try
         {
             var previous = allTracks.Select(row => row.Track).ToArray();
             var scanner = new LibraryScanner(dav!, settings.ScanConcurrency, settings.ExcludedDirectories);
-            var progress = new Progress<string>(message => StatusText.Text = message);
+            var progress = new Progress<string>(message => StatusText.Text = message.StartsWith("读取目录 ", StringComparison.Ordinal) ? $"{T("读取目录 ")}{message[5..]}" : message);
             var result = await scanner.ScanAsync(previous, progress);
             var favoriteAndRecent = allTracks.ToDictionary(row => row.Track.Id, row => row.Track);
             allTracks.Clear();
@@ -154,14 +190,14 @@ public partial class MainWindow : Window
             await store!.SaveAsync(allTracks.Select(row => row.Track));
             RefreshList();
             RefreshLibraryStats();
-            StatusText.Text = $"已同步 {result.Snapshot.Total} 首 · 更新 {result.Snapshot.NewOrChanged} · {result.Snapshot.Elapsed.TotalSeconds:0.0}s";
-            HeroSubtitle.Text = result.Snapshot.Total == 0 ? "指定目录中没有受支持的音频文件。" : $"{result.Snapshot.Total:N0} 首曲目已就绪，只读取音频头部与匹配歌词。";
+            StatusText.Text = $"{T("已同步")} {result.Snapshot.Total} · {T("更新")} {result.Snapshot.NewOrChanged} · {result.Snapshot.Elapsed.TotalSeconds:0.0}s";
+            HeroSubtitle.Text = result.Snapshot.Total == 0 ? T("指定目录中没有受支持的音频文件。") : $"{result.Snapshot.Total:N0} {T("首曲目已就绪，只读取音频头部与匹配歌词。")}";
         }
         catch (Exception ex)
         {
-            StatusText.Text = "同步失败";
-            if (showFailure) MessageBox.Show(this, ex.Message, "WebDAV 同步失败", MessageBoxButton.OK, MessageBoxImage.Warning);
-            else HeroSubtitle.Text = "曲库同步暂不可用，可稍后手动重试。";
+            StatusText.Text = T("同步失败");
+            if (showFailure) MessageBox.Show(this, ex.Message, T("WebDAV 同步失败"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            else HeroSubtitle.Text = T("曲库同步暂不可用，可稍后手动重试。");
         }
         finally { ScanButton.IsEnabled = true; }
     }
@@ -175,10 +211,9 @@ public partial class MainWindow : Window
         {
             var password = File.Exists(GetSecretPath(settings)) ? secrets.Load(GetSecretPath(settings)) : "";
             dav = new WebDavClient(settings, password);
-            proxy = new StreamProxy(dav);
             return true;
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "连接配置无效", MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, T("连接配置无效"), MessageBoxButton.OK, MessageBoxImage.Warning); return false; }
     }
 
     private async Task TestConnectionAsync()
@@ -186,10 +221,10 @@ public partial class MainWindow : Window
         try
         {
             if (!await EnsureClientAsync()) return;
-            StatusText.Text = await dav!.TestConnectionAsync() ? "WebDAV 连接成功" : "连接已建立，目录为空";
+            StatusText.Text = await dav!.TestConnectionAsync() ? T("WebDAV 连接成功") : T("连接已建立，目录为空");
             Toast(StatusText.Text);
         }
-        catch (Exception ex) { StatusText.Text = "连接失败"; MessageBox.Show(this, ex.Message, "连接测试失败", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { StatusText.Text = T("连接失败"); MessageBox.Show(this, ex.Message, T("连接测试失败"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private static string GetSecretPath(AppSettings value) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(value.SecretFile))!, Path.GetFileName(value.SecretFile));
@@ -201,12 +236,14 @@ public partial class MainWindow : Window
 
     private async Task PlayAsync(TrackRow row)
     {
-        if (!await EnsureClientAsync()) return;
+        var generation = playbackGeneration.Begin();
+        if (!await EnsureClientAsync() || !playbackGeneration.IsCurrent(generation)) return;
         try
         {
+            var nextPlayer = new MediaPlayer();
             player?.Stop();
             player?.Close();
-            player = new MediaPlayer();
+            player = nextPlayer;
             player.Volume = VolumeSlider.Value;
             player.MediaOpened += Player_MediaOpened;
             player.MediaEnded += Player_MediaEnded;
@@ -214,25 +251,28 @@ public partial class MainWindow : Window
             current = row;
             current.Track = current.Track with { LastPlayed = DateTimeOffset.UtcNow };
             await PersistLibraryAsync();
+            if (!playbackGeneration.IsCurrent(generation)) return;
             lastLyricIndex = -1;
             PositionSlider.Value = 0;
             DurationText.Text = row.Track.DurationMilliseconds is long duration ? FormatTime(TimeSpan.FromMilliseconds(duration)) : "--:--";
             NowTitle.Text = row.Track.Title; NowArtist.Text = row.Track.Artist; NowAlbum.Text = row.Track.Album;
             BarTitle.Text = row.Track.Title; BarArtist.Text = row.Track.Artist;
-            StreamStatus.Text = "OPENING RANGE STREAM";
+            StreamStatus.Text = T("正在打开 Range 流");
             TrackGrid.SelectedItem = row;
+            proxy ??= new StreamProxy(dav!);
             var remote = new Uri(row.Track.Url);
-            player.Open(proxy!.StreamUri(row.Track.Id, remote, row.Track.Size));
+            player.Open(proxy.StreamUri(row.Track.Id, remote, row.Track.Size));
             player.Play();
             PlayPauseButton.Content = "Ⅱ";
             playbackTimer.Start();
-            await LoadLyricsAsync(row);
+            await LoadLyricsAsync(row, generation);
         }
-        catch (Exception ex) { StreamStatus.Text = "STREAM ERROR"; MessageBox.Show(this, ex.Message, "无法播放曲目", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { StreamStatus.Text = T("STREAM ERROR"); MessageBox.Show(this, ex.Message, T("无法播放曲目"), MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
-    private async Task LoadLyricsAsync(TrackRow row)
+    private async Task LoadLyricsAsync(TrackRow row, int generation)
     {
+        if (!playbackGeneration.IsCurrent(generation)) return;
         lyrics.Clear();
         LyricsList.ItemsSource = null;
         LyricsEmpty.Visibility = Visibility.Visible;
@@ -240,26 +280,28 @@ public partial class MainWindow : Window
         try
         {
             var text = await lyricsCache.GetOrFetchAsync(row.Track.LyricsUrl, row.Track.LyricsETag, row.Track.LyricsLastModified, settings.LyricsCacheDirectory, () => dav.ReadLyricsAsync(new Uri(row.Track.LyricsUrl)));
-            if (text is null) return;
+            if (text is null || !playbackGeneration.IsCurrent(generation)) return;
             lyrics = LrcParser.Parse(text).ToList();
             LyricsList.ItemsSource = lyrics;
             LyricsEmpty.Visibility = lyrics.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
-        catch { LyricsEmpty.Text = "歌词暂不可用"; }
+        catch { LyricsEmpty.Text = T("歌词暂不可用"); }
     }
 
     private void Player_MediaOpened(object? sender, EventArgs e)
     {
+        if (!ReferenceEquals(sender, player)) return;
         Dispatcher.Invoke(() =>
         {
+            if (!ReferenceEquals(sender, player)) return;
             var duration = player?.NaturalDuration.HasTimeSpan == true ? player.NaturalDuration.TimeSpan : TimeSpan.Zero;
             if (duration > TimeSpan.Zero) { PositionSlider.Maximum = duration.TotalSeconds; DurationText.Text = FormatTime(duration); }
-            StreamStatus.Text = "STREAMING FROM WEBDAV";
+            StreamStatus.Text = T("正在从 WebDAV 流式播放");
         });
     }
 
-    private void Player_MediaEnded(object? sender, EventArgs e) => Dispatcher.Invoke(() => { if (repeat && current is not null) _ = PlayAsync(current); else NextTrack(); });
-    private void Player_MediaFailed(object? sender, ExceptionEventArgs e) => Dispatcher.Invoke(() => { StreamStatus.Text = "UNSUPPORTED BY WINDOWS MEDIA FOUNDATION"; Toast("此格式或服务器 Range 响应无法由当前 Windows 解码器播放。 "); });
+    private void Player_MediaEnded(object? sender, EventArgs e) => Dispatcher.Invoke(() => { if (!ReferenceEquals(sender, player)) return; if (repeat && current is not null) _ = PlayAsync(current); else NextTrack(); });
+    private void Player_MediaFailed(object? sender, ExceptionEventArgs e) => Dispatcher.Invoke(() => { if (!ReferenceEquals(sender, player)) return; StreamStatus.Text = T("Windows Media Foundation 不支持此格式"); Toast(T("此格式或服务器 Range 响应无法由当前 Windows 解码器播放。")); });
 
     private void PlaybackTimer_Tick(object? sender, EventArgs e)
     {
@@ -287,8 +329,8 @@ public partial class MainWindow : Window
     private void PositionSlider_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) => draggingPosition = true;
     private void PositionSlider_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) { if (player is not null) player.Position = TimeSpan.FromSeconds(PositionSlider.Value); draggingPosition = false; }
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) { if (player is not null) player.Volume = VolumeSlider.Value; }
-    private void RepeatButton_Click(object sender, RoutedEventArgs e) { repeat = !repeat; RepeatButton.Foreground = repeat ? new SolidColorBrush(Color.FromRgb(169, 231, 203)) : new SolidColorBrush(Color.FromRgb(135, 147, 158)); Toast(repeat ? "已开启单曲循环" : "已关闭循环"); }
-    private void ShuffleButton_Click(object sender, RoutedEventArgs e) { shuffled = !shuffled; Toast(shuffled ? "已开启随机播放" : "已关闭随机播放"); }
+    private void RepeatButton_Click(object sender, RoutedEventArgs e) { repeat = !repeat; RepeatButton.Foreground = repeat ? new SolidColorBrush(Color.FromRgb(169, 231, 203)) : new SolidColorBrush(Color.FromRgb(135, 147, 158)); Toast(T(repeat ? "已开启单曲循环" : "已关闭循环")); }
+    private void ShuffleButton_Click(object sender, RoutedEventArgs e) { shuffled = !shuffled; Toast(T(shuffled ? "已开启随机播放" : "已关闭随机播放")); }
     private void TrackGrid_KeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Enter && TrackGrid.SelectedItem is TrackRow row) _ = PlayAsync(row); }
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e) { if (e.Key == Key.Space && !(Keyboard.FocusedElement is TextBox)) { PlayPauseButton_Click(this, new RoutedEventArgs()); e.Handled = true; } else if (e.Key == Key.MediaPlayPause) PlayPauseButton_Click(this, new RoutedEventArgs()); else if (e.Key == Key.MediaNextTrack) NextTrack(); else if (e.Key == Key.MediaPreviousTrack) PreviousTrack(); }
 
@@ -300,7 +342,7 @@ public partial class MainWindow : Window
         row.Track = row.Track with { IsFavorite = !row.Track.IsFavorite };
         RefreshList(); await PersistLibraryAsync();
     }
-    private async void BarFavoriteButton_Click(object sender, RoutedEventArgs e) { if (current is null) return; current.Track = current.Track with { IsFavorite = !current.Track.IsFavorite }; await PersistLibraryAsync(); Toast(current.Track.IsFavorite ? "已加入收藏" : "已取消收藏"); }
+    private async void BarFavoriteButton_Click(object sender, RoutedEventArgs e) { if (current is null) return; current.Track = current.Track with { IsFavorite = !current.Track.IsFavorite }; await PersistLibraryAsync(); Toast(T(current.Track.IsFavorite ? "已加入收藏" : "已取消收藏")); }
     private void TrackGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) { }
 
     private void RefreshList()
@@ -318,14 +360,14 @@ public partial class MainWindow : Window
         TrackGrid.Items.Refresh();
         EmptyState.Visibility = visibleTracks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         TrackGrid.Visibility = visibleTracks.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (viewMode == "all") { ListTitle.Text = "所有曲目"; PageTitle.Text = "云端音乐库"; }
-        else if (viewMode == "favorites") { ListTitle.Text = "你的收藏"; PageTitle.Text = "Favorites"; }
-        else if (viewMode == "recent") { ListTitle.Text = "最近播放"; PageTitle.Text = "Recently played"; }
-        else if (viewMode == "albums") { ListTitle.Text = "按专辑排序"; PageTitle.Text = "Albums"; }
-        else { ListTitle.Text = "按文件夹浏览"; PageTitle.Text = "Folders"; }
+        if (viewMode == "all") { ListTitle.Text = T("所有曲目"); PageTitle.Text = T("云端音乐库"); }
+        else if (viewMode == "favorites") { ListTitle.Text = T("你的收藏"); PageTitle.Text = T("Favorites"); }
+        else if (viewMode == "recent") { ListTitle.Text = T("最近播放"); PageTitle.Text = T("Recently played"); }
+        else if (viewMode == "albums") { ListTitle.Text = T("按专辑排序"); PageTitle.Text = T("Albums"); }
+        else { ListTitle.Text = T("按文件夹浏览"); PageTitle.Text = T("Folders"); }
     }
 
-    private void RefreshLibraryStats() { LibraryCountText.Text = $"{allTracks.Count:N0} tracks"; }
+    private void RefreshLibraryStats() { LibraryCountText.Text = $"{allTracks.Count:N0} {T("首歌曲")}"; }
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) { if (IsLoaded) RefreshList(); }
     private void LibraryButton_Click(object sender, RoutedEventArgs e) { viewMode = "all"; RefreshList(); }
     private void FavoritesButton_Click(object sender, RoutedEventArgs e) { viewMode = "favorites"; RefreshList(); }
@@ -342,19 +384,19 @@ public partial class MainWindow : Window
         lyrics = LrcParser.Parse(LrcParser.Decode(File.ReadAllBytes(picker.FileName))).ToList();
         LyricsList.ItemsSource = lyrics;
         LyricsEmpty.Visibility = lyrics.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Toast($"已载入 {lyrics.Count} 行歌词");
+        Toast($"{T("已载入")} {lyrics.Count} {T("行歌词")}");
     }
 
     private async void MoreButton_Click(object sender, RoutedEventArgs e)
     {
-        var choice = MessageBox.Show(this, "要打开当前歌曲所在的 WebDAV 路径吗？\n\n云端路径：" + (current?.Track.RelativePath ?? "未播放"), "曲目信息", MessageBoxButton.OKCancel, MessageBoxImage.Information);
+        var choice = MessageBox.Show(this, $"{T("要打开当前歌曲所在的 WebDAV 路径吗？")}{Environment.NewLine}{Environment.NewLine}{T("云端路径：")}{(current?.Track.RelativePath ?? T("未播放"))}", T("曲目信息"), MessageBoxButton.OKCancel, MessageBoxImage.Information);
         await Task.CompletedTask;
     }
 
     private async Task DelayedUpdateCheckAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(8));
-        if (!settings.CheckUpdates || string.IsNullOrWhiteSpace(settings.UpdateManifestUrl)) return;
+        if (!settings.CheckUpdates) return;
         if (settings.UpdateReminderAfter is not null && DateTimeOffset.UtcNow < settings.UpdateReminderAfter.Value) return;
         if (settings.LastUpdateCheck is not null && DateTimeOffset.UtcNow - settings.LastUpdateCheck.Value < TimeSpan.FromHours(Math.Clamp(settings.UpdateFrequencyHours, 1, 720))) return;
         settings.UpdateReminderAfter = null;
@@ -366,7 +408,6 @@ public partial class MainWindow : Window
 
     private async Task CheckUpdatesForSettingsAsync(AppSettings candidate)
     {
-        if (string.IsNullOrWhiteSpace(candidate.UpdateManifestUrl)) throw new InvalidOperationException("请先配置 HTTPS 更新清单地址。");
         var manifest = await new UpdateService().CheckAsync(candidate, CurrentVersion, true);
         if (manifest is null) MessageBox.Show(this, "当前已是最新版本，或更新清单未通过安全校验。", "检查完成", MessageBoxButton.OK, MessageBoxImage.Information);
         else ShowUpdate(manifest);
@@ -374,23 +415,32 @@ public partial class MainWindow : Window
 
     private async Task CheckUpdatesManuallyAsync()
     {
+        if (checkingUpdates) return;
+        checkingUpdates = true;
+        UpdateCheckButton.IsEnabled = false;
+        UpdateCheckButton.Content = T("正在检查更新…");
         try
         {
-            StatusText.Text = "正在检查更新…";
-            if (string.IsNullOrWhiteSpace(settings.UpdateManifestUrl)) throw new InvalidOperationException("请先在设置中配置 HTTPS 更新清单地址。");
+            StatusText.Text = T("正在检查更新…");
             var manifest = await new UpdateService().CheckAsync(settings, CurrentVersion, true);
             settings.LastUpdateCheck = DateTimeOffset.UtcNow;
             await SaveSettingsAsync();
-            if (manifest is null) MessageBox.Show(this, "当前已是最新版本，或更新清单未通过安全校验。", "检查完成", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (manifest is null) MessageBox.Show(this, T("当前已是最新版本，或更新清单未通过安全校验。"), T("检查完成"), MessageBoxButton.OK, MessageBoxImage.Information);
             else ShowUpdate(manifest);
-            StatusText.Text = "更新检查完成";
+            StatusText.Text = T("更新检查完成");
         }
-        catch (Exception ex) { StatusText.Text = "更新检查失败"; MessageBox.Show(this, ex.Message, "更新检查失败", MessageBoxButton.OK, MessageBoxImage.Information); }
+        catch (Exception ex) { StatusText.Text = T("更新检查失败"); MessageBox.Show(this, ex.Message, T("更新检查失败"), MessageBoxButton.OK, MessageBoxImage.Information); }
+        finally
+        {
+            checkingUpdates = false;
+            UpdateCheckButton.Content = T("检查更新");
+            UpdateCheckButton.IsEnabled = true;
+        }
     }
 
     private void ShowUpdate(UpdateManifest manifest)
     {
-        var result = MessageBox.Show(this, $"发现新版本 {manifest.Version}\n\n{manifest.Changelog}\n\n发布日期：{manifest.PublishedAt:yyyy-MM-dd}\n\n“是”打开发布页；“否”忽略此版本；“取消”稍后再提醒。", "CloudDrive Player 更新", MessageBoxButton.YesNoCancel, MessageBoxImage.Information);
+        var result = MessageBox.Show(this, $"{T("发现新版本")} {manifest.Version}{Environment.NewLine}{Environment.NewLine}{manifest.Changelog}{Environment.NewLine}{Environment.NewLine}{T("发布日期：")}{manifest.PublishedAt:yyyy-MM-dd}{Environment.NewLine}{Environment.NewLine}{T("“是”打开发布页；“否”忽略此版本；“取消”稍后再提醒。")}", T("CloudDrive Player 更新"), MessageBoxButton.YesNoCancel, MessageBoxImage.Information);
         if (result == MessageBoxResult.Yes) Process.Start(new ProcessStartInfo(manifest.ReleasePage) { UseShellExecute = true });
         else if (result == MessageBoxResult.No) { settings.IgnoredVersion = manifest.Version; _ = SaveSettingsAsync(); }
         else { settings.UpdateReminderAfter = DateTimeOffset.UtcNow.AddHours(24); _ = SaveSettingsAsync(); }
@@ -399,13 +449,15 @@ public partial class MainWindow : Window
     private async Task SaveSettingsAsync() { await new SettingsStore(statePath).SaveAsync(settings); }
     private void ApplyTheme()
     {
-        var dark = settings.DarkTheme;
+        var mode = settings.ThemeMode is "light" or "dark" or "system" ? settings.ThemeMode : settings.DarkTheme ? "dark" : "light";
+        var dark = mode == "dark" || mode == "system" && SystemParameters.HighContrast == false && SystemColors.WindowColor.R < 128;
         Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#0B0E13" : "#F3F5F7"));
         Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? "#F0F2F5" : "#20262D"));
     }
 
     private async void MainWindow_Closed(object? sender, EventArgs e)
     {
+        playbackGeneration.Invalidate();
         playbackTimer.Stop();
         player?.Stop(); player?.Close();
         if (proxy is not null) await proxy.DisposeAsync();

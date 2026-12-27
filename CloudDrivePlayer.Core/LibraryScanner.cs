@@ -52,10 +52,14 @@ public sealed class LibraryScanner
                 var unchanged = previous.TryGetValue(entry.Uri.AbsoluteUri, out var old) && old.Size == resource.Size && (resource.ETag is not null || resource.LastModified is not null) && string.Equals(old.ETag, resource.ETag, StringComparison.Ordinal) && old.LastModified == resource.LastModified;
                 if (unchanged)
                 {
-                    next[entry.Uri.AbsoluteUri] = old!;
+                    var decodedName = Uri.UnescapeDataString(Path.GetFileName(entry.Uri.AbsolutePath));
+                    var decodedTitle = string.Equals(old!.Title, Path.GetFileNameWithoutExtension(old.FileName), StringComparison.Ordinal)
+                        ? Path.GetFileNameWithoutExtension(decodedName)
+                        : old.Title;
+                    next[entry.Uri.AbsoluteUri] = old with { FileName = decodedName, RelativePath = entry.Relative, Title = decodedTitle };
                     return;
                 }
-                var fileName = Path.GetFileName(entry.Uri.AbsolutePath);
+                var fileName = Uri.UnescapeDataString(Path.GetFileName(entry.Uri.AbsolutePath));
                 var title = Path.GetFileNameWithoutExtension(fileName);
                 var artist = "未知艺术家";
                 var album = "未知专辑";
@@ -65,7 +69,8 @@ public sealed class LibraryScanner
                 var head = await client.ReadAudioHeaderAsync(entry.Uri, cancellationToken);
                 if (head is not null)
                 {
-                    var metadata = MetadataReader.Read(head, fileName, resource.Size);
+                    var tail = Path.GetExtension(fileName).Equals(".mp3", StringComparison.OrdinalIgnoreCase) ? await client.ReadAudioTailAsync(entry.Uri, resource.Size, cancellationToken) : null;
+                    var metadata = MetadataReader.Read(head, fileName, resource.Size, tail);
                     title = metadata.Title; artist = metadata.Artist; album = metadata.Album; duration = metadata.DurationMilliseconds; bitrate = metadata.Bitrate; sampleRate = metadata.SampleRate;
                 }
                 var lyricsUri = new Uri(entry.Uri, Path.GetFileNameWithoutExtension(fileName) + ".lrc");

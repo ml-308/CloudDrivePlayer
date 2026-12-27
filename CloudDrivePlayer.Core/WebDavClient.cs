@@ -101,6 +101,15 @@ public sealed class WebDavClient : IDisposable
         return output.ToArray();
     }
 
+    public async Task<byte[]?> ReadAudioTailAsync(Uri uri, long size, CancellationToken cancellationToken = default)
+    {
+        if (size < 128) return null;
+        using var response = await OpenStreamAsync(uri, $"bytes={size - 128}-{size - 1}", cancellationToken);
+        if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentLength is long length && length != 128) return null;
+        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        return bytes.Length == 128 ? bytes : null;
+    }
+
     public async Task<string?> ReadLyricsAsync(Uri uri, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
