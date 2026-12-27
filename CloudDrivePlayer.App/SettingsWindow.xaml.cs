@@ -85,7 +85,7 @@ public partial class SettingsWindow : Window
     {
         var server = ServerBox.Text.Trim();
         if (!string.IsNullOrWhiteSpace(server) && (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))) throw new InvalidOperationException("服务器地址必须以 https:// 或 http:// 开头。");
-        if (!string.IsNullOrWhiteSpace(ManifestBox.Text) && (!Uri.TryCreate(ManifestBox.Text.Trim(), UriKind.Absolute, out var manifest) || manifest.Scheme != Uri.UriSchemeHttps)) throw new InvalidOperationException("更新清单必须使用 HTTPS。");
+        if (!string.IsNullOrWhiteSpace(ManifestBox.Text) && (!Uri.TryCreate(ManifestBox.Text.Trim(), UriKind.Absolute, out var manifest) || manifest.Scheme != Uri.UriSchemeHttps)) throw new InvalidOperationException(T("更新清单必须使用 HTTPS。"));
         string Absolute(string path) => Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(settingsRoot, path));
         var data = Absolute(StorageRootBox.Text);
         var cache = Absolute(CacheBox.Text.Trim());

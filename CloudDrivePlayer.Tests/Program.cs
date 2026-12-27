@@ -25,6 +25,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Scanner uses PROPFIND and bounded Range only", TestScanTraffic),
     ("Metadata cache hit avoids repeated audio reads", TestScanCache),
     ("Update check failure is silent and bounded", TestUpdateFailure),
+    ("Official GitHub release is checked when the URL is empty", TestOfficialUpdateSource),
+    ("Official release requires a matching stable installer and SHA-256", TestOfficialUpdateValidation),
     ("Valid update manifests prompt and are cached", TestUpdatePrompt),
     ("Invalid update manifests fail silently on automatic checks", TestMalformedUpdateSilent),
     ("Update manifest needs HTTPS and SHA-256", TestUpdateManifestPolicy)
@@ -261,6 +263,7 @@ static async Task TestScanTraffic()
     Assert(fake.LyricsGets == 0, "lyric bytes should only be fetched on playback, not during scanning");
     Assert(fake.SeenMethods.Count(method => method == "PROPFIND") == 1, "scan should list via PROPFIND");
     Assert(result.Tracks[0].LyricsUrl is not null, "same-name LRC should be linked");
+    Assert(result.Tracks[0].FileName == "天空.mp3" && result.Tracks[0].Title == "天空" && result.Tracks[0].RelativePath == "天空.mp3", "percent-encoded UTF-8 WebDAV filenames should be decoded for display");
 }
 
 static async Task TestScanCache()
@@ -271,6 +274,7 @@ static async Task TestScanCache()
     var reads = fake.GetAudioCount;
     var second = await new LibraryScanner(client).ScanAsync(first.Tracks);
     Assert(second.Tracks.Count == 1 && fake.GetAudioCount == reads, "matching size/ETag/Last-Modified avoids repeated metadata reads");
+    Assert(second.Tracks[0].Title == "天空" && second.Tracks[0].FileName == "天空.mp3", "unchanged cached tracks should migrate encoded filenames to readable text");
 }
 
 static async Task TestUpdateFailure()
@@ -278,6 +282,60 @@ static async Task TestUpdateFailure()
     var settings = new AppSettings { UpdateManifestUrl = "https://127.0.0.1:1/manifest.json" };
     var result = await new UpdateService().CheckAsync(settings, "1.0.0", false);
     Assert(result is null, "automatic network failure should produce no prompt");
+}
+
+static async Task TestOfficialUpdateSource()
+{
+    var handler = new FixedResponseHandler(HttpStatusCode.OK, OfficialReleaseJson());
+    var manifest = await new UpdateService(handler).CheckAsync(new AppSettings(), "1.0.0", true);
+    Assert(handler.RequestUri?.AbsoluteUri == "https://api.github.com/repos/ml-308/CloudDrivePlayer/releases/latest", "empty manifest URL should use the official GitHub latest-release endpoint");
+    Assert(handler.UserAgent?.Contains("CloudDrivePlayer/0.1.4", StringComparison.Ordinal) == true, "GitHub API request should have an identifying User-Agent");
+    Assert(handler.Accept?.Contains("application/vnd.github+json", StringComparison.Ordinal) == true, "GitHub API request should accept its JSON media type");
+    Assert(manifest?.Version == "1.2.0" && manifest.Sha256 == new string('b', 64), "official release should become a validated update prompt");
+}
+
+static async Task TestOfficialUpdateValidation()
+{
+    var invalidResponses = new[]
+    {
+        OfficialReleaseJson(includeDigest: false),
+        OfficialReleaseJson(digest: "sha256:not-a-64-character-hash"),
+        OfficialReleaseJson(downloadUrl: "http://github.com/ml-308/CloudDrivePlayer/releases/download/v1.2.0/CloudDrivePlayer-Setup-1.2.0-win-x64.exe"),
+        OfficialReleaseJson(downloadUrl: "https://github.com.attacker.example/ml-308/CloudDrivePlayer/releases/download/v1.2.0/CloudDrivePlayer-Setup-1.2.0-win-x64.exe"),
+        OfficialReleaseJson(downloadUrl: "https://github.com/ml-308/CloudDrivePlayer/releases/download/v1.2.0/CloudDrivePlayer-Setup-1.2.0-win-arm64.exe"),
+        OfficialReleaseJson(assetName: "CloudDrivePlayer-Setup-1.2.0-win-arm64.exe"),
+        OfficialReleaseJson(releaseUrl: "http://github.com/ml-308/CloudDrivePlayer/releases/tag/v1.2.0"),
+        OfficialReleaseJson(prerelease: true),
+        OfficialReleaseJson(tag: "v1.2.0-rc.1")
+    };
+    foreach (var json in invalidResponses)
+    {
+        try
+        {
+            await new UpdateService(new FixedResponseHandler(HttpStatusCode.OK, json)).CheckAsync(new AppSettings(), "1.0.0", true);
+            throw new InvalidOperationException("invalid official release metadata should fail validation");
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("更新检查失败", StringComparison.Ordinal)) { }
+    }
+}
+
+static string OfficialReleaseJson(string tag = "v1.2.0", string? downloadUrl = null, string? digest = null, string assetName = "CloudDrivePlayer-Setup-1.2.0-win-x64.exe", bool prerelease = false, bool includeDigest = true, string? releaseUrl = null)
+{
+    var resolvedDownloadUrl = downloadUrl ?? $"https://github.com/ml-308/CloudDrivePlayer/releases/download/{tag}/{assetName}";
+    var resolvedDigest = digest ?? $"sha256:{new string('b', 64)}";
+    var assets = includeDigest
+        ? JsonSerializer.SerializeToElement(new[] { new { name = assetName, browser_download_url = resolvedDownloadUrl, digest = resolvedDigest } })
+        : JsonSerializer.SerializeToElement(new[] { new { name = assetName, browser_download_url = resolvedDownloadUrl } });
+    return JsonSerializer.Serialize(new
+    {
+        tag_name = tag,
+        html_url = releaseUrl ?? $"https://github.com/ml-308/CloudDrivePlayer/releases/tag/{tag}",
+        published_at = "2026-12-26T00:00:00Z",
+        body = "Official release",
+        draft = false,
+        prerelease,
+        assets
+    });
 }
 
 static async Task TestUpdatePrompt()
@@ -291,6 +349,7 @@ static async Task TestUpdatePrompt()
         var cache = Path.Combine(dir, "manifest.json");
         var settings = new AppSettings { UpdateManifestUrl = "https://updates.example.org/manifest.json", ManifestCachePath = cache };
         var manifest = await new UpdateService(handler).CheckAsync(settings, "1.0.0", true);
+        Assert(handler.RequestUri?.AbsoluteUri == settings.UpdateManifestUrl, "configured custom manifest URL should remain the update source");
         Assert(manifest?.Version == "1.2.0", "new valid manifest should surface a prompt payload");
         Assert(File.Exists(cache) && (await File.ReadAllTextAsync(cache)).Contains("1.2.0"), "manifest cache should be written atomically");
     }
@@ -322,7 +381,17 @@ sealed class InlineProgress(Action<double> report) : IProgress<double> { public 
 
 sealed class FixedResponseHandler(HttpStatusCode status, string content) : HttpMessageHandler
 {
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") });
+    public Uri? RequestUri { get; private set; }
+    public string? UserAgent { get; private set; }
+    public string? Accept { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        RequestUri = request.RequestUri;
+        UserAgent = request.Headers.UserAgent.ToString();
+        Accept = request.Headers.Accept.ToString();
+        return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") });
+    }
 }
 
 sealed class NonSeekableReadStream(byte[] bytes) : Stream
@@ -397,7 +466,7 @@ sealed class FakeDavServer : IAsyncDisposable
                 lock (SeenMethods) SeenMethods.Add(method);
                 if (method == "PROPFIND")
                 {
-                    const string xml = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/music/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/song.mp3</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1000000</d:getcontentlength><d:getlastmodified>Tue, 01 Jan 2024 00:00:00 GMT</d:getlastmodified><d:getetag>\"one\"</d:getetag><d:getcontenttype>audio/mpeg</d:getcontenttype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/song.lrc</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>16</d:getcontentlength><d:getetag>\"lyrics\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/readme.pdf</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1024</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+                    const string xml = "<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/music/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/%E5%A4%A9%E7%A9%BA.mp3</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1000000</d:getcontentlength><d:getlastmodified>Tue, 01 Jan 2024 00:00:00 GMT</d:getlastmodified><d:getetag>\"one\"</d:getetag><d:getcontenttype>audio/mpeg</d:getcontenttype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/%E5%A4%A9%E7%A9%BA.lrc</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>16</d:getcontentlength><d:getetag>\"lyrics\"</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/music/readme.pdf</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>1024</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
                     await RespondAsync(stream, 207, "Multi-Status", "application/xml", Encoding.UTF8.GetBytes(xml));
                     return;
                 }

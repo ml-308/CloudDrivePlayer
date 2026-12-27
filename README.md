@@ -27,7 +27,7 @@ C# with .NET 8 and WPF was selected over Rust/Tauri because Windows desktop inpu
 3. Only `.mp3`, `.flac`, `.m4a`, `.aac`, `.wav`, `.ogg`, `.opus`, and same-name `.lrc` files are included. Other files are ignored without GET requests.
 4. The initial metadata read requests at most bytes `0-262143` with HTTP Range. If the server ignores Range, metadata extraction is skipped rather than deliberately reading the complete audio object.
 5. HTTP Basic authentication is supported. Use HTTPS for credentials over the network. Password bytes are encrypted with Windows DPAPI and are not written into JSON settings.
-6. Automatic update checks wait eight seconds after startup, then obey a configurable interval. Failures are silent. The app never downloads or executes an installer. The update manifest needs HTTPS release/download pages and a 64-hex-character SHA-256 field.
+6. Automatic update checks wait eight seconds after startup, then obey a configurable interval. With no custom URL configured, updates come from this repository's GitHub Releases API; an HTTPS manifest URL is optional. The app validates the stable release tag, exact release and x64 installer URLs, and GitHub's SHA-256 asset digest, then only shows a prompt—it never downloads or executes an installer.
 7. Storage defaults are located beneath `%LOCALAPPDATA%\CloudDrivePlayer`. In Settings, choose one storage root to map the database, cache, logs, temporary files, artwork, lyrics, streams, update manifest and credentials together, or keep customizing individual paths. Saving migrates changed paths as one batch using staging copies, SHA-256 verification and rollback; existing targets are never overwritten.
 
 ## Architecture
@@ -103,13 +103,13 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.3` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.4` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
 ```powershell
-git tag -a v0.1.3 -m "CloudDrive Player 0.1.3"
-git push origin v0.1.3
+git tag -a v0.1.4 -m "CloudDrive Player 0.1.4"
+git push origin v0.1.4
 ```
 
 The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.
@@ -157,7 +157,7 @@ Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
 - `streams` — reserved stream-buffer path (the current proxy streams directly)
 - `update-manifest.json` — reserved manifest cache path
 
-Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch. Click **Check for updates** in the left navigation to force an immediate HTTPS manifest check; the normal automatic interval is not required for this manual check.
+Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch. Click **Check for updates** in the left navigation to check the official GitHub Release immediately without configuring a URL. An optional custom HTTPS manifest URL can be entered in Settings to use a different update source; automatic checks use the same source. UTF-8 percent-encoded WebDAV filenames are decoded for readable track titles and lyrics matching.
 
 ## Tests currently included
 

@@ -54,7 +54,7 @@
                     <StackPanel>
                         <TextBlock Text="UPDATES &amp; APPEARANCE" Foreground="#A9E7CB" FontWeight="Bold" FontSize="10"/>
                         <CheckBox x:Name="UpdatesCheck" Content="启动后延迟检查更新（失败静默，不自动下载或安装）"/>
-                        <TextBlock Text="HTTPS 更新清单 URL" FontSize="12" Margin="0,5,0,5"/><TextBox x:Name="ManifestBox" Height="34"/>
+                        <TextBlock Text="自定义 HTTPS 更新清单 URL（可选；留空使用官方源）" FontSize="12" Margin="0,5,0,5"/><TextBox x:Name="ManifestBox" Height="34"/>
                         <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="检查频率（小时）" FontSize="12" Margin="0,0,0,5"/><TextBox x:Name="FrequencyBox" Height="34"/></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="忽略版本" FontSize="12" Margin="0,0,0,5"/><TextBox x:Name="IgnoredBox" Height="34"/></StackPanel><Button x:Name="CheckUpdateButton" Grid.Column="4" Content="检查更新" VerticalAlignment="Bottom" Height="34" Click="CheckUpdateButton_Click"/></Grid>
                         <CheckBox x:Name="DarkThemeCheck" Content="使用深色主题"/>
                     </StackPanel>

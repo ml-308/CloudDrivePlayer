@@ -52,10 +52,14 @@ public sealed class LibraryScanner
                 var unchanged = previous.TryGetValue(entry.Uri.AbsoluteUri, out var old) && old.Size == resource.Size && (resource.ETag is not null || resource.LastModified is not null) && string.Equals(old.ETag, resource.ETag, StringComparison.Ordinal) && old.LastModified == resource.LastModified;
                 if (unchanged)
                 {
-                    next[entry.Uri.AbsoluteUri] = old!;
+                    var decodedName = Uri.UnescapeDataString(Path.GetFileName(entry.Uri.AbsolutePath));
+                    var decodedTitle = string.Equals(old!.Title, Path.GetFileNameWithoutExtension(old.FileName), StringComparison.Ordinal)
+                        ? Path.GetFileNameWithoutExtension(decodedName)
+                        : old.Title;
+                    next[entry.Uri.AbsoluteUri] = old with { FileName = decodedName, RelativePath = entry.Relative, Title = decodedTitle };
                     return;
                 }
-                var fileName = Path.GetFileName(entry.Uri.AbsolutePath);
+                var fileName = Uri.UnescapeDataString(Path.GetFileName(entry.Uri.AbsolutePath));
                 var title = Path.GetFileNameWithoutExtension(fileName);
                 var artist = "未知艺术家";
                 var album = "未知专辑";
