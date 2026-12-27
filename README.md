@@ -119,7 +119,7 @@ The release workflow must finish successfully before the installer is available 
 In CloudDrive2, enable its standard WebDAV service and use the server's displayed WebDAV endpoint. Enter that endpoint in **Settings → WebDAV connection**, then configure:
 
 - Server URL: for example `https://your-cloud.example/dav/` (use the exact endpoint shown by CloudDrive2)
-- Root directory: the music folder to index, such as `/Music/`
+- Root directory: click **Browse…** beside the root path, use the WebDAV directory browser, and choose the music folder to index
 - Username/password: the WebDAV credentials; the password is stored using DPAPI
 - Timeout/retry/concurrency: default 30 seconds, 2 retries, 3 concurrent metadata reads
 - Excluded child folders: comma-separated names relative to the selected root, such as `Podcast, Archive`
@@ -157,7 +157,7 @@ Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
 - `streams` — reserved stream-buffer path (the current proxy streams directly)
 - `update-manifest.json` — reserved manifest cache path
 
-Path changes are saved for the next startup. The migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The settings dialog currently offers text path fields; storage migration UX and per-item progress reporting need additional production polish.
+Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser, while local paths use native Windows file and folder pickers.
 
 ## Tests currently included
 
