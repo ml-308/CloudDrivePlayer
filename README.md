@@ -10,10 +10,10 @@ This is an MVP, not full feature parity with every acceptance item:
 
 - The library uses Windows' built-in `winsqlite3.dll` through a small P/Invoke boundary, with WAL mode and transactional full-catalog replacement. It avoids an extra package but requires Windows 10 or later.
 - WPF `MediaPlayer` uses Windows Media Foundation. It can play formats supported by the installed Windows codecs; MP3 and WAV are the most reliable baseline. FLAC support depends on Windows codec availability. M4A/AAC availability varies. OGG/Opus is not guaranteed. Add LibVLCSharp (with a packaged VLC runtime) or another audited streaming decoder to guarantee the requested format matrix. NuGet access was unavailable in the implementation environment, so no such runtime was bundled.
-- The player has in-app transport and Windows media-key shortcuts. Native SMTC session publication and system media-key routing are not implemented yet. `IPlaybackOutput` / `ILocalRangeOutput` contracts now define a Core-side extension seam; the WPF host still uses Media Foundation.
-- Settings offer light, dark and system-derived palette modes, but this is not yet a complete tokenized palette: many XAML surfaces still use fixed brushes. Artwork-driven accents and contrast calculation are not implemented.
-- MP3 ID3v2/ID3v1 text and basic MPEG technical fields, FLAC STREAMINFO and WAV technical headers are read from provided bytes. FLAC Vorbis comments/PICTURE and M4A `covr` are not implemented; no cover extraction is enabled. Online scraping remains off.
-- The loopback Range proxy starts lazily on first playback and binds to 127.0.0.1 with a random session token. It is not exposed as a separately configurable third-party output service; that opt-in settings surface remains future work.
+- The player uses a Core playback contract backed by Windows Media Foundation and publishes Windows SMTC metadata and transport state where the native API is available.
+- Settings offer shared semantic light/dark/system palettes and Windows high-contrast colors. Local cached cover accents are used only when text/outline contrast thresholds pass; otherwise the fixed accent is used.
+- MP3 ID3v2/ID3v1, basic MPEG fields, FLAC STREAMINFO/Vorbis Comment/PICTURE, M4A `covr` and WAV technical headers are parsed from bounded byte windows. Artwork is size-capped and cached by content hash; online scraping remains off. Late metadata outside the bounded read window is not found.
+- Playback uses a lazy, private ephemeral loopback Range listener. A separately configurable local output listener is opt-in and issues opaque track-specific addresses.
 - The app and the catalog store currently run on Windows only. The core targets .NET 8 but uses the system `winsqlite3.dll`; the credential-store type also uses Windows DPAPI.
 
 ## Technology selection
@@ -41,7 +41,8 @@ CloudDrivePlayer.App (WPF shell)
 CloudDrivePlayer.Core
   WebDavClient -> PROPFIND + bounded Range GET + LRC GET
   LibraryScanner -> root-scoped BFS + extension allowlist + ETag/size/Last-Modified cache
-  MetadataReader -> ID3v2, MPEG, FLAC STREAMINFO and WAV technical headers
+  MetadataReader -> MP3 ID3v2/v1, MPEG, FLAC comments/PICTURE, M4A covr and WAV fields
+  ArtworkCache -> size-capped content-addressed local cover files
   LrcParser / LyricsCache -> decode, timestamp parsing and version-keyed cache
   LibraryStore -> built-in winsqlite3, WAL + transactional record replacement
   SettingsStore -> JSON, temp write + atomic replacement
@@ -86,7 +87,7 @@ cd CloudDrivePlayer
  dotnet run --project CloudDrivePlayer.App
 ```
 
-The app targets `net8.0-windows` and requires the Windows Desktop Runtime. The core library and test runner target `net8.0`.
+The app targets `net8.0-windows10.0.19041.0` and requires the Windows Desktop Runtime. Its first-party Windows SDK projection must be available from the configured NuGet feed/cache. The core library and test runner target `net8.0`.
 
 Run offline tests after restore:
 
@@ -103,13 +104,13 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.5` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.6` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
 ```powershell
-git tag -a v0.1.5 -m "CloudDrive Player 0.1.5"
-git push origin v0.1.5
+git tag -a v0.1.6 -m "CloudDrive Player 0.1.6"
+git push origin v0.1.6
 ```
 
 The release workflow must finish successfully before the installer is available in the release assets. The installer is unsigned; Windows SmartScreen may show an unrecognized publisher warning.
@@ -142,7 +143,7 @@ Serve a small JSON document over HTTPS. Example:
 }
 ```
 
-The update checker validates Semantic Versioning, HTTPS links, minimum supported version, the SHA-256 field's syntax, and ignored-version state. The MVP displays the release page and does not download the package. A production updater must download only after explicit consent and verify the actual package hash/signature before execution.
+The checker rejects malformed SemVer (including leading zeroes in numeric prerelease identifiers), requires HTTPS links, a non-empty changelog, a parseable non-future publication date, a valid minimum supported version, a syntactically valid SHA-256, and a non-ignored newer version compatible with the minimum. Official stable releases additionally require an exact GitHub release and matching x64 installer URL plus GitHub's SHA-256 asset digest. Automatic checks are delayed/throttled and silent on errors; the user can ignore a version or remind later; manual errors are shown. The app does not download, verify a local package hash/signature, or install executables. Custom-manifest SHA-256 is not cryptographically verified against downloaded bytes; signed manifests are not implemented.
 
 ## Storage layout and migration
 
@@ -152,12 +153,18 @@ Default paths are under `%LOCALAPPDATA%\CloudDrivePlayer\Data`:
 - `cache` — cache base
 - `logs` — reserved log directory
 - `temp` — reserved temporary directory
-- `covers` — reserved cover cache (disabled by default)
+- `covers` — bounded cache of embedded artwork
 - `lyrics` — fetched LRC cache
 - `streams` — reserved stream-buffer path (the current proxy streams directly)
 - `update-manifest.json` — reserved manifest cache path
 
-Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, stages files, verifies SHA-256, and keeps the old source. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch. Click **Check for updates** in the left navigation to check the official GitHub Release immediately without configuring a URL. An optional custom HTTPS manifest URL can be entered in Settings to use a different update source; automatic checks use the same source. UTF-8 percent-encoded WebDAV filenames are decoded for readable track titles and lyrics matching.
+Path changes are saved after a successful migration. The settings dialog provides native folder/file pickers for local storage paths, and the migration helper rejects non-empty targets and nested source/destination paths, preflights destination write access and total source-file bytes against available volume space, stages files, verifies SHA-256, and keeps the old source. The app serializes SQLite calls, checkpoints/truncates the WAL before copying the catalog, then atomically replaces settings after all staging succeeds. This is process-level quiescence only: settings are disabled while scans run, but there is no cross-process lock or durable migration journal. A crash between destination staging and settings replacement can leave orphan staging/destination files; sources are deliberately retained for manual recovery/restart validation. The SQLite schema is currently created lazily with `CREATE TABLE IF NOT EXISTS`; there is no `user_version`/schema migration framework yet. Existing JSON track payloads remain forward-compatible for added optional fields, but future structural SQL changes need an explicit versioned migration before release. The UI can switch between Chinese and English from the settings dialog. Remote WebDAV roots are selected through the built-in directory browser. Local storage paths can be customized one by one or mapped together under a selected storage root, then migrated as a verified batch. Click **Check for updates** in the left navigation to check the official GitHub Release immediately without configuring a URL. An optional custom HTTPS manifest URL can be entered in Settings to use a different update source; automatic checks use the same source. UTF-8 percent-encoded WebDAV filenames are decoded for readable track titles and lyrics matching.
+
+## Playback and optional local output
+
+Windows Media Foundation is the built-in backend; supported codecs depend on Windows. Select a track and press Enter or double-click to play. Ctrl+F focuses search; Shift+F10 opens the selected track menu. Shuffle plays unplayed entries in the active queue. Repeat cycles through off, all, and one. Press Escape to cancel opening; press Play to retry after a playback failure. The player uses Windows system media controls when available and uses cached cover artwork without fetching remote images.
+
+Playback uses a private ephemeral loopback Range listener because Windows Media Foundation needs a seekable URL; it is created on demand and closed when the track is replaced or stopped. The separate **Settings → Playback & output** option is off by default. Enable it, optionally enter a port (0 chooses an ephemeral port), then choose **Copy local stream address** from a track menu. The output binds only to 127.0.0.1 and stops when settings change or the app exits. A copied URL grants local access to that track while valid; do not share it. Both transports use bounded WebDAV Range requests and bounded retries before writing each chunk.
 
 ## Tests currently included
 
@@ -175,9 +182,9 @@ Path changes are saved after a successful migration. The settings dialog provide
 
 1. Add catalog schema versioning, query indexes, and large-library paging tests.
 2. Add LibVLCSharp streaming decoder after NuGet package/runtime packaging is approved.
-3. Add Windows App SDK SMTC, media keys and artwork metadata adapter.
+3. Expand native SMTC interoperability checks across physical keyboards and Windows Quick Settings.
 4. Implement FLAC/Vorbis/MP4 tag reads using bounded tail/header ranges, with codec-specific fixtures.
 5. Make each storage path migration independently selectable, show progress/cancel, and persist a migration journal for crash recovery.
-6. Add a full theme token system, artwork extraction/colour accents opt-in, accessibility pass and visual snapshots.
+6. Expand accessibility checks and visual regression snapshots.
 7. Add an explicit opt-in HTTP endpoint setting and broader interoperability tests.
 8. Add a manual/automatic update dialog with later reminder scheduling and signed manifest verification.

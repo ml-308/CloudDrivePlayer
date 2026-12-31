@@ -21,7 +21,8 @@ public sealed record Track(
     bool IsFavorite = false,
     DateTimeOffset? LastPlayed = null,
     string? LyricsETag = null,
-    DateTimeOffset? LyricsLastModified = null);
+    DateTimeOffset? LyricsLastModified = null,
+    string? CoverCacheKey = null);
 
 public sealed record DavResource(string Href, bool IsCollection, long Size, DateTimeOffset? LastModified, string? ETag, string? ContentType);
 public sealed record LrcLine(long TimeMilliseconds, string Text);
@@ -50,6 +51,9 @@ public sealed class AppSettings
     public string UpdateManifestUrl { get; set; } = "";
     public int UpdateFrequencyHours { get; set; } = 24;
     public bool CheckUpdates { get; set; } = true;
+    public bool EnableLocalRangeOutput { get; set; } = false;
+    public int LocalRangePort { get; set; } = 0;
+    public int MaxCoverBytes { get; set; } = 4 * 1024 * 1024;
     public string? IgnoredVersion { get; set; }
     public DateTimeOffset? LastUpdateCheck { get; set; }
     public DateTimeOffset? UpdateReminderAfter { get; set; }

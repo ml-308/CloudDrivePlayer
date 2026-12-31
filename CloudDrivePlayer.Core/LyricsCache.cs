@@ -14,9 +14,15 @@ public sealed class LyricsCache
         var content = await fetch();
         if (content is null) return null;
         Directory.CreateDirectory(cacheDirectory);
-        var temporary = path + ".tmp";
-        await File.WriteAllTextAsync(temporary, content, cancellationToken);
-        if (File.Exists(path)) File.Delete(temporary); else File.Move(temporary, path);
-        return content;
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temporary, content, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            try { File.Move(temporary, path); }
+            catch (IOException) when (File.Exists(path)) { }
+            return content;
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 }

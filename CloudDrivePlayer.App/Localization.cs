@@ -97,6 +97,19 @@ internal static class Localization
         ("启动后延迟检查更新（失败静默，不自动下载或安装）", "Check for updates after startup (silent on failure; never auto-downloads or installs)"),
         ("HTTPS 更新清单 URL", "HTTPS update manifest URL"), ("检查频率（小时）", "Check interval (hours)"),
         ("忽略版本", "Ignored version"), ("检查更新", "Check for updates"), ("使用深色主题", "Use dark theme"),
+        ("主题", "Theme"), ("跟随系统", "Follow system"), ("浅色", "Light"), ("深色", "Dark"),
+        ("播放与输出", "Playback & output"), ("播放", "Play"), ("暂停", "Pause"), ("停止播放", "Stop playback"),
+        ("启用可复制的本机流地址（默认关闭）", "Enable shareable local stream addresses (off by default)"),
+        ("仅在复制流地址时监听 127.0.0.1。播放器自己的临时流端口不受此设置影响。", "Listens on 127.0.0.1 only when you copy a stream address. The player's private temporary port is unaffected."),
+        ("本机流端口（0 表示自动）", "Local stream port (0 for automatic)"),
+        ("本机流端口必须介于 0 和 65535 之间。", "The local stream port must be between 0 and 65535."),
+        ("复制本机流地址", "Copy local stream address"), ("已复制本机流地址；请勿分享。", "Local stream address copied. Do not share it."),
+        ("无法启动本机流输出；请检查端口。", "Could not start the local stream output. Check the port."),
+        ("播放失败 · 可重试", "Playback failed · press Play to retry"), ("歌词文件过大。", "The lyrics file is too large."),
+        ("无法打开音频；请重试或检查连接、Range 支持与 Windows 解码器。", "Could not open audio. Retry or check the connection, Range support, and Windows codecs."),
+        ("已开启列表循环", "Repeat all is on"), ("无法保存收藏。", "Could not save the favorite."),
+        ("没有匹配的曲目", "No matching tracks"), ("试试其他搜索关键词。", "Try a different search term."),
+        ("此列表暂无曲目", "No tracks in this view"), ("切换到所有音乐以查看曲库。", "Switch to All music to view your library."),
         ("启动后延迟检查更新（失败静默，不自动下载或安装）", "Check for updates after startup (silent on failure; never auto-downloads or installs)")
     ];
 

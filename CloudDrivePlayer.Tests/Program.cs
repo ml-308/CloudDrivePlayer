@@ -13,6 +13,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("SemVer pre-release and ignored update policy", TestVersions),
     ("Playback queue navigation and repeat", TestPlaybackQueue),
     ("Playback generation gate rejects stale events", TestPlaybackGeneration),
+    ("System media controls mock publishes and clears state", TestSystemMediaControlsMock),
+    ("Local range output stays unbound until requested", TestLazyProxy),
     ("Library cache atomic round trip", TestLibraryStore),
     ("Storage root maps all paths and preserves settings", TestStoragePathLayout),
     ("Storage migration copies and validates", TestMigration),
@@ -23,6 +25,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Malformed ranges and case-mismatched roots are rejected", TestWebDavRangeAndRootValidation),
     ("Streaming proxy caps chunked upstream bodies", TestStreamProxyExactCopy),
     ("Streaming proxy validates byte Content-Range", TestStreamProxyRangeValidation),
+    ("Playback Range proxy retries and serves bounded grants", PlaybackIntegrationTests.RangeProxyAsync),
+    ("Scanner metadata bounded regressions and large cache", ScannerMetadataRegressionTests.RunAsync),
     ("Scanner uses PROPFIND and bounded Range only", TestScanTraffic),
     ("Metadata cache hit avoids repeated audio reads", TestScanCache),
     ("Update check failure is silent and bounded", TestUpdateFailure),
@@ -30,7 +34,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Official release requires a matching stable installer and SHA-256", TestOfficialUpdateValidation),
     ("Valid update manifests prompt and are cached", TestUpdatePrompt),
     ("Invalid update manifests fail silently on automatic checks", TestMalformedUpdateSilent),
-    ("Update manifest needs HTTPS and SHA-256", TestUpdateManifestPolicy)
+    ("Update manifest needs HTTPS and SHA-256", TestUpdateManifestPolicy),
+    ("Portable SMTC contract publishes routes, clears and disposes", SystemMediaControlsRegressionTests.RunAsync)
 };
 var failures = new List<string>();
 foreach (var (name, run) in tests)
@@ -88,6 +93,26 @@ static Task TestPlaybackGeneration()
     return Task.CompletedTask;
 }
 
+static Task TestSystemMediaControlsMock()
+{
+    var controls = new NullSystemMediaControls();
+    var state = new SystemMediaState("Title", "Artist", "Album", null, true, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10));
+    controls.Publish(state);
+    Assert(controls.LastPublished == state, "mockable SMTC boundary should publish current metadata/state");
+    controls.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    Assert(controls.LastPublished is null, "SMTC state should clear on disposal");
+    return Task.CompletedTask;
+}
+
+static Task TestLazyProxy()
+{
+    using var client = new WebDavClient(new AppSettings { ServerUrl = "http://127.0.0.1:1", RootPath = "/" });
+    var proxy = new StreamProxy(client);
+    Assert(proxy.BaseUri.Port == 0, "constructing optional local output must not bind a listener or consume a port");
+    proxy.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    return Task.CompletedTask;
+}
+
 static Task TestAudioMetadata()
 {
     var mp3 = new byte[] { 0xFF, 0xFB, 0x90, 0x64 };
@@ -107,6 +132,8 @@ static Task TestVersions()
 {
     Assert(VersionPolicy.IsNewer("v1.2.0", "1.1.9"), "new patch/minor should be newer");
     Assert(!VersionPolicy.IsNewer("1.0.0-rc.2", "1.0.0"), "pre-release is older than stable");
+    Assert(!VersionPolicy.IsValid("1.0.0-01"), "numeric prerelease identifiers cannot have leading zeroes");
+    Assert(!VersionPolicy.IsValid("01.0.0"), "core version identifiers cannot have leading zeroes");
     Assert(VersionPolicy.IsNewer("1.0.0", "1.0.0-rc.4"), "stable is newer than pre-release");
     var settings = new AppSettings();
     var manifest = new UpdateManifest("1.1.0", "https://example.org/release", "https://example.org/download", "Fixes", DateTimeOffset.UtcNow, "1.0.0", new string('a', 64));
@@ -128,6 +155,10 @@ static async Task TestLibraryStore()
         var loaded = await store.LoadAsync();
         Assert(loaded.Count == 1 && loaded[0].Title == "Title", "saved SQLite track should load");
         Assert(File.Exists(database), "catalog should be an SQLite database file");
+        await store.CheckpointAsync();
+        Assert(File.Exists(database), "WAL checkpoint should preserve the main catalog");
+        await store.CheckpointAsync();
+        Assert((await store.LoadAsync()).Count == 1, "repeated checkpoint and reload should preserve rows");
         await store.SaveAsync(Array.Empty<Track>());
         Assert((await store.LoadAsync()).Count == 0, "empty library transaction should replace prior rows");
     }
@@ -274,7 +305,7 @@ static async Task TestScanTraffic()
     using var client = new WebDavClient(SettingsFor(fake.Url));
     var result = await new LibraryScanner(client).ScanAsync(Array.Empty<Track>());
     Assert(result.Tracks.Count == 1, "only supported audio should be indexed");
-    Assert(fake.GetAudioCount == 2 && fake.SeenRanges.SequenceEqual(new string?[] { "bytes=0-262143", "bytes=999872-999999" }), "metadata reads must use bounded header and ID3v1 footer ranges");
+    Assert(fake.GetAudioCount == 2 && fake.SeenRanges.OrderBy(x => x).SequenceEqual(new string?[] { "bytes=0-262143", "bytes=995904-999999" }.OrderBy(x => x)), "metadata reads must use bounded header and 4KiB ID3v1 footer ranges");
     Assert(fake.FullAudioGets == 0, "no whole-audio GET should be issued");
     Assert(fake.LyricsGets == 0, "lyric bytes should only be fetched on playback, not during scanning");
     Assert(fake.SeenMethods.Count(method => method == "PROPFIND") == 1, "scan should list via PROPFIND");
@@ -305,7 +336,7 @@ static async Task TestOfficialUpdateSource()
     var handler = new FixedResponseHandler(HttpStatusCode.OK, OfficialReleaseJson());
     var manifest = await new UpdateService(handler).CheckAsync(new AppSettings { ManifestCachePath = "" }, "1.0.0", true);
     Assert(handler.RequestUri?.AbsoluteUri == "https://api.github.com/repos/ml-308/CloudDrivePlayer/releases/latest", "empty manifest URL should use the official GitHub latest-release endpoint");
-    Assert(handler.UserAgent?.Contains("CloudDrivePlayer/0.1.5", StringComparison.Ordinal) == true, "GitHub API request should have an identifying User-Agent");
+    Assert(handler.UserAgent?.Contains("CloudDrivePlayer/0.1.6", StringComparison.Ordinal) == true, "GitHub API request should have an identifying User-Agent");
     Assert(handler.Accept?.Contains("application/vnd.github+json", StringComparison.Ordinal) == true, "GitHub API request should accept its JSON media type");
     Assert(manifest?.Version == "1.2.0" && manifest.Sha256 == new string('b', 64), "official release should become a validated update prompt");
 }
@@ -389,6 +420,9 @@ static Task TestUpdateManifestPolicy()
     Assert(!VersionPolicy.ShouldPrompt(settings, invalid, "1.0.0"), "release and download pages must be HTTPS");
     var invalidHash = invalid with { ReleasePage = "https://example.org/release", Sha256 = "not-a-hash" };
     Assert(!VersionPolicy.ShouldPrompt(settings, invalidHash, "1.0.0"), "manifest needs a SHA-256 value");
+    Assert(!VersionPolicy.ShouldPrompt(settings, invalid with { ReleasePage = "https://user@example.org/release", DownloadPage = "https://example.org/file", Changelog = "change", PublishedAt = DateTimeOffset.UtcNow }, "1.0.0"), "HTTPS URLs with userinfo must be rejected");
+    Assert(!VersionPolicy.ShouldPrompt(settings, invalid with { ReleasePage = "https://example.org/release", Changelog = "change", PublishedAt = DateTimeOffset.UtcNow.AddDays(1) }, "1.0.0"), "future release dates must be rejected");
+    Assert(!VersionPolicy.ShouldPrompt(settings, invalid with { ReleasePage = "https://example.org/release", Changelog = " ", PublishedAt = DateTimeOffset.UtcNow }, "1.0.0"), "empty changelogs must be rejected");
     return Task.CompletedTask;
 }
 
@@ -504,13 +538,13 @@ sealed class FakeDavServer : IAsyncDisposable
                         await RespondAsync(stream, 200, "OK", "audio/mpeg", new byte[1_000_000]);
                         return;
                     }
-                    if (headers.TryGetValue("Range", out var requested) && requested.StartsWith("bytes=999872-999999", StringComparison.Ordinal))
+                    if (headers.TryGetValue("Range", out var requested) && requested.StartsWith("bytes=995904-999999", StringComparison.Ordinal))
                     {
-                        var tail = new byte[128]; Encoding.ASCII.GetBytes("TAG").CopyTo(tail, 0); Encoding.ASCII.GetBytes("Tail title").CopyTo(tail, 3); Encoding.ASCII.GetBytes("Tail artist").CopyTo(tail, 33); Encoding.ASCII.GetBytes("Tail album").CopyTo(tail, 63);
-                        await RespondAsync(stream, 206, "Partial Content", "audio/mpeg", tail, "Content-Range: bytes 999872-999999/1000000\r\nAccept-Ranges: bytes\r\n"); return;
+                        var tail = new byte[4096]; var tagBytes = new byte[128]; Encoding.ASCII.GetBytes("TAG").CopyTo(tagBytes, 0); Encoding.ASCII.GetBytes("Tail title").CopyTo(tagBytes, 3); Encoding.ASCII.GetBytes("Tail artist").CopyTo(tagBytes, 33); Encoding.ASCII.GetBytes("Tail album").CopyTo(tagBytes, 63); Array.Copy(tagBytes, 0, tail, 4096 - 128, 128);
+                        await RespondAsync(stream, 206, "Partial Content", "audio/mpeg", tail, "Content-Range: bytes 995904-999999/1000000\r\nAccept-Ranges: bytes\r\n"); return;
                     }
-                    var bytes = new byte[32]; bytes[0] = 0xFF; bytes[1] = 0xFB; bytes[2] = 0x90; bytes[3] = 0x64;
-                    await RespondAsync(stream, 206, "Partial Content", "audio/mpeg", bytes, "Content-Range: bytes 0-31/1000000\r\nAccept-Ranges: bytes\r\n");
+                    var bytes = new byte[262144]; bytes[0] = 0xFF; bytes[1] = 0xFB; bytes[2] = 0x90; bytes[3] = 0x64;
+                    await RespondAsync(stream, 206, "Partial Content", "audio/mpeg", bytes, "Content-Range: bytes 0-262143/1000000\r\nAccept-Ranges: bytes\r\n");
                     return;
                 }
                 await RespondAsync(stream, 404, "Not Found", "text/plain", Array.Empty<byte>());

@@ -11,6 +11,13 @@ public static class StorageMigrator
         if (!Directory.Exists(from)) throw new DirectoryNotFoundException(from);
         if (File.Exists(to) || Directory.Exists(to)) throw new IOException("迁移目标必须不存在；为保护已有文件，不会覆盖目标目录。");
         var files = Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories).ToArray();
+        var requiredBytes = files.Sum(file => new FileInfo(file).Length);
+        var parent = Path.GetDirectoryName(to)!;
+        Directory.CreateDirectory(parent);
+        var drive = new DriveInfo(Path.GetPathRoot(to)!);
+        if (drive.AvailableFreeSpace < requiredBytes) throw new IOException($"迁移空间不足：需要 {requiredBytes} 字节，可用 {drive.AvailableFreeSpace} 字节。");
+        var probe = Path.Combine(parent, ".cdp-write-test-" + Guid.NewGuid().ToString("N"));
+        try { using (File.Create(probe)) { } } finally { if (File.Exists(probe)) File.Delete(probe); }
         var stage = to + ".migrating-" + Guid.NewGuid().ToString("N");
         var committed = false;
         Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -53,7 +60,13 @@ public static class StorageMigrator
         if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) return;
         if (!File.Exists(from)) return;
         if (File.Exists(to) || Directory.Exists(to)) throw new IOException("迁移目标文件已存在，不会覆盖目标数据。");
-        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        var parent = Path.GetDirectoryName(to)!;
+        Directory.CreateDirectory(parent);
+        var requiredBytes = new FileInfo(from).Length;
+        var drive = new DriveInfo(Path.GetPathRoot(to)!);
+        if (drive.AvailableFreeSpace < requiredBytes) throw new IOException($"迁移空间不足：需要 {requiredBytes} 字节，可用 {drive.AvailableFreeSpace} 字节。");
+        var probe = Path.Combine(parent, ".cdp-write-test-" + Guid.NewGuid().ToString("N"));
+        try { using (File.Create(probe)) { } } finally { if (File.Exists(probe)) File.Delete(probe); }
         var stage = to + ".migrating-" + Guid.NewGuid().ToString("N");
         try
         {

@@ -22,6 +22,30 @@ public interface ILocalRangeOutput : IAsyncDisposable
     Task<Uri> StartAsync(Uri source, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Cross-platform boundary for system media transport controls. Windows implementations may bridge SMTC; tests use a deterministic mock.</summary>
+public interface ISystemMediaControls : IAsyncDisposable
+{
+    event EventHandler? PlayRequested;
+    event EventHandler? PauseRequested;
+    event EventHandler? NextRequested;
+    event EventHandler? PreviousRequested;
+    void Publish(SystemMediaState state);
+}
+
+public sealed record SystemMediaState(string Title, string Artist, string Album, Uri? Artwork, bool IsPlaying, TimeSpan Position, TimeSpan? Duration);
+
+/// <summary>No-op/mockable default. Native SMTC requires a Windows adapter and is intentionally not claimed here.</summary>
+public sealed class NullSystemMediaControls : ISystemMediaControls
+{
+    public event EventHandler? PlayRequested { add { } remove { } }
+    public event EventHandler? PauseRequested { add { } remove { } }
+    public event EventHandler? NextRequested { add { } remove { } }
+    public event EventHandler? PreviousRequested { add { } remove { } }
+    public SystemMediaState? LastPublished { get; private set; }
+    public void Publish(SystemMediaState state) => LastPublished = state;
+    public ValueTask DisposeAsync() { LastPublished = null; return ValueTask.CompletedTask; }
+}
+
 public enum PlaybackBackendCapability { WindowsMediaFoundation, ExternalRangeDecoder }
 
 public sealed record PlaybackBackendInfo(string Name, IReadOnlySet<string> ReliableExtensions, bool RequiresBundledRuntime)

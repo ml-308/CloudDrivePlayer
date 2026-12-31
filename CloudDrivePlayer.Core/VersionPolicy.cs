@@ -25,7 +25,7 @@ public static partial class VersionPolicy
         }
     }
 
-    [GeneratedRegex(@"^[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")]
+    [GeneratedRegex(@"^[vV]?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")]
     private static partial Regex SemVerPattern();
 
     private static bool TryParse(string value, out SemanticVersion version)
@@ -41,11 +41,14 @@ public static partial class VersionPolicy
 
     public static bool IsNewer(string candidate, string current) => TryParse(candidate, out var remote) && TryParse(current, out var local) && remote.CompareTo(local) > 0;
 
+    private static bool IsSafeHttps(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.Port == 443 && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment);
+
     public static bool ShouldPrompt(AppSettings settings, UpdateManifest manifest, string currentVersion)
     {
-        var httpsLinks = Uri.TryCreate(manifest.ReleasePage, UriKind.Absolute, out var release) && release.Scheme == Uri.UriSchemeHttps && Uri.TryCreate(manifest.DownloadPage, UriKind.Absolute, out var download) && download.Scheme == Uri.UriSchemeHttps;
+        var httpsLinks = IsSafeHttps(manifest.ReleasePage) && IsSafeHttps(manifest.DownloadPage);
         var integrity = manifest.Sha256 is { Length: 64 } hash && hash.All(Uri.IsHexDigit);
         var validVersions = IsValid(manifest.Version) && IsValid(manifest.MinimumSupportedVersion) && IsValid(currentVersion);
-        return httpsLinks && integrity && validVersions && IsNewer(manifest.Version, currentVersion) && !IsNewer(manifest.MinimumSupportedVersion, currentVersion) && !string.Equals(settings.IgnoredVersion, manifest.Version, StringComparison.OrdinalIgnoreCase);
+        var datedAndDocumented = manifest.PublishedAt is { } published && published <= DateTimeOffset.UtcNow && !string.IsNullOrWhiteSpace(manifest.Changelog);
+        return httpsLinks && integrity && validVersions && datedAndDocumented && IsNewer(manifest.Version, currentVersion) && !IsNewer(manifest.MinimumSupportedVersion, currentVersion) && !string.Equals(settings.IgnoredVersion, manifest.Version, StringComparison.OrdinalIgnoreCase);
     }
 }

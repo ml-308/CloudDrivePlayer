@@ -12,6 +12,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ThemePalette.Apply(Resources, "system");
         var window = new MainWindow();
         MainWindow = window;
         window.Show();

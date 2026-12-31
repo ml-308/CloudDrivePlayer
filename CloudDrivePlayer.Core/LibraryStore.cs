@@ -36,6 +36,8 @@ public sealed class LibraryStore
     private static extern int FinalizeStatement(IntPtr statement);
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_column_text16")]
     private static extern IntPtr ColumnText(IntPtr statement, int index);
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_column_int")]
+    private static extern int ColumnInt(IntPtr statement, int index);
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, EntryPoint = "sqlite3_errmsg16")]
     private static extern IntPtr ErrorMessage(IntPtr database);
 
@@ -95,6 +97,21 @@ public sealed class LibraryStore
                 try { Execute(database.Handle, "ROLLBACK;"); } catch { }
                 throw;
             }
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task CheckpointAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (!File.Exists(path)) return;
+            using var database = OpenDatabase();
+            using var checkpoint = PrepareStatement(database.Handle, "PRAGMA wal_checkpoint(TRUNCATE);");
+            var result = Step(checkpoint.Handle);
+            Ensure(result, database.Handle);
+            if (result != Row || ColumnInt(checkpoint.Handle, 0) != 0) throw new IOException("SQLite WAL checkpoint was busy; catalog migration was not started.");
         }
         finally { gate.Release(); }
     }

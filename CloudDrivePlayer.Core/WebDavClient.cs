@@ -83,31 +83,32 @@ public sealed class WebDavClient : IDisposable
         return candidate;
     }
 
-    public async Task<byte[]?> ReadAudioHeaderAsync(Uri uri, CancellationToken cancellationToken = default)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.Range = new RangeHeaderValue(0, 262143);
-        using var response = await SendWithRetryAsync(request, cancellationToken);
-        if (response.StatusCode != HttpStatusCode.PartialContent) return null;
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var output = new MemoryStream();
-        var buffer = new byte[16384];
-        while (output.Length < 262144)
-        {
-            var count = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, 262144 - output.Length)), cancellationToken);
-            if (count == 0) break;
-            output.Write(buffer, 0, count);
-        }
-        return output.ToArray();
-    }
+    public async Task<byte[]?> ReadAudioHeaderAsync(Uri uri, CancellationToken cancellationToken = default) => await ReadBoundedRangeAsync(uri, 0, 262143, 262144, cancellationToken);
 
     public async Task<byte[]?> ReadAudioTailAsync(Uri uri, long size, CancellationToken cancellationToken = default)
     {
         if (size < 128) return null;
-        using var response = await OpenStreamAsync(uri, $"bytes={size - 128}-{size - 1}", cancellationToken);
-        if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentLength is long length && length != 128) return null;
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        return bytes.Length == 128 ? bytes : null;
+        return await ReadBoundedRangeAsync(uri, Math.Max(0, size - 4096), size - 1, (int)Math.Min(4096, size), cancellationToken);
+    }
+
+    public async Task<byte[]?> ReadBoundedRangeAsync(Uri uri, long start, long end, int maximumBytes, CancellationToken cancellationToken = default)
+    {
+        if (start < 0 || end < start || maximumBytes <= 0 || end - start + 1 > maximumBytes) throw new ArgumentOutOfRangeException(nameof(start));
+        using var response = await OpenStreamAsync(uri, $"bytes={start}-{end}", cancellationToken);
+        if (response.StatusCode != HttpStatusCode.PartialContent) return null;
+        var contentRange = response.Content.Headers.ContentRange;
+        if (contentRange is null || !string.Equals(contentRange.Unit, "bytes", StringComparison.OrdinalIgnoreCase) || contentRange.From != start || contentRange.To != end || response.Content.Headers.ContentLength is long length && length != end - start + 1) return null;
+        if (contentRange.Length is long totalLength && end >= totalLength) return null;
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var output = new MemoryStream((int)(end - start + 1));
+        var buffer = new byte[8192];
+        while (output.Length < maximumBytes)
+        {
+            var count = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, maximumBytes - output.Length)), cancellationToken);
+            if (count == 0) break;
+            output.Write(buffer, 0, count);
+        }
+        return output.Length == end - start + 1 ? output.ToArray() : null;
     }
 
     public async Task<string?> ReadLyricsAsync(Uri uri, CancellationToken cancellationToken = default)

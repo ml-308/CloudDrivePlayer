@@ -44,11 +44,13 @@ public partial class SettingsWindow : Window
         ManifestCacheBox.Text = settings.ManifestCachePath;
         SecretPathBox.Text = settings.SecretFile;
         StorageRootBox.Text = settings.DataDirectory;
+        LocalOutputCheck.IsChecked = settings.EnableLocalRangeOutput;
+        LocalPortBox.Text = settings.LocalRangePort.ToString();
         UpdatesCheck.IsChecked = settings.CheckUpdates;
         ManifestBox.Text = settings.UpdateManifestUrl;
         FrequencyBox.Text = settings.UpdateFrequencyHours.ToString();
         IgnoredBox.Text = settings.IgnoredVersion;
-        ThemeBox.SelectedValue = settings.ThemeMode is "light" or "dark" or "system" ? settings.ThemeMode : settings.DarkTheme ? "dark" : "light";
+        ThemeBox.SelectedValue = ThemePalette.NormalizeMode(settings.ThemeMode, settings.DarkTheme);
         changingLanguage = true;
         LanguageBox.SelectedValue = language;
         changingLanguage = false;
@@ -102,14 +104,20 @@ public partial class SettingsWindow : Window
             for (var j = i + 1; j < paths.Length; j++)
                 if (StorageMigrator.IsWithin(paths[i], paths[j]) || StorageMigrator.IsWithin(paths[j], paths[i])) throw new InvalidOperationException(T("缓存、日志、临时、封面、歌词和流缓冲目录不能互相嵌套。"));
         if (new[] { database, manifestPath, secretPath }.Any(file => paths.Any(directory => StorageMigrator.IsWithin(file, directory)))) throw new InvalidOperationException(T("数据库、清单与凭据文件不能放在可迁移目录内部。"));
+        var outputEnabled = LocalOutputCheck.IsChecked == true;
+        var port = Result.LocalRangePort;
+        if (outputEnabled && (!int.TryParse(LocalPortBox.Text, out port) || port is < 0 or > 65535))
+            throw new InvalidOperationException(T("本机流端口必须介于 0 和 65535 之间。"));
         return new AppSettings
         {
+            EnableLocalRangeOutput = outputEnabled, LocalRangePort = port,
             ServerUrl = server.TrimEnd('/'), RootPath = string.IsNullOrWhiteSpace(RootBox.Text) ? "/" : RootBox.Text.Trim(), Username = UsernameBox.Text.Trim(),
             TimeoutSeconds = Parse(TimeoutBox.Text, 30, 5, 180), RetryCount = Parse(RetryBox.Text, 2, 0, 5), ScanConcurrency = Parse(ConcurrencyBox.Text, 3, 1, 8),
             ExcludedDirectories = ExcludedBox.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(),
             DataDirectory = data, DatabasePath = database, CacheDirectory = cache, LogDirectory = logs, TempDirectory = temp, CoverCacheDirectory = covers, LyricsCacheDirectory = lyrics, DownloadBufferDirectory = buffers, ManifestCachePath = manifestPath, SecretFile = secretPath,
             CheckUpdates = UpdatesCheck.IsChecked == true, UpdateManifestUrl = ManifestBox.Text.Trim(), UpdateFrequencyHours = Parse(FrequencyBox.Text, 24, 1, 720), IgnoredVersion = string.IsNullOrWhiteSpace(IgnoredBox.Text) ? null : IgnoredBox.Text.Trim(), ThemeMode = ThemeBox.SelectedValue as string ?? "system", DarkTheme = (ThemeBox.SelectedValue as string ?? "system") == "dark",
-            LastUpdateCheck = Result.LastUpdateCheck, UpdateReminderAfter = Result.UpdateReminderAfter, Language = language
+            LastUpdateCheck = Result.LastUpdateCheck, UpdateReminderAfter = Result.UpdateReminderAfter, Language = language,
+            MaxCoverBytes = Result.MaxCoverBytes
         };
     }
 
