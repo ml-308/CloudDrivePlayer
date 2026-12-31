@@ -1,5 +1,11 @@
 # Release notes
 
+## v0.1.7 — 2026-12-31
+
+- Redesign the WPF player layout and add persistent theme accent selection.
+- Add a multi-resolution-ready branded CloudDrive Player icon and use it for the application and installer.
+- Publish through the stable GitHub Release workflow so the in-app update checker can validate the matching x64 installer asset and SHA-256 digest.
+
 ## v0.1.5 — 2026-12-27
 
 Incremental stability and metadata improvements on top of v0.1.4:

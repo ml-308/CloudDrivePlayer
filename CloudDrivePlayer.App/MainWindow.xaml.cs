@@ -15,7 +15,7 @@ namespace CloudDrivePlayer.App;
 
 public partial class MainWindow : Window
 {
-    private const string CurrentVersion = "0.1.6";
+    private const string CurrentVersion = "0.1.7";
     private readonly string statePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CloudDrivePlayer", "settings.json");
     private readonly ObservableCollection<TrackRow> allTracks = new();
     private readonly ObservableCollection<TrackRow> visibleTracks = new();

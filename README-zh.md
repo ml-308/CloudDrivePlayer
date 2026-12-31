@@ -4,7 +4,7 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 
 ## 当前版本
 
-当前工作版本为 `0.1.6`（待发布）。公开仓库、Windows 自包含安装包和 GitHub Release 位于：
+当前工作版本为 `0.1.7`（待发布）。公开仓库、Windows 自包含安装包和 GitHub Release 位于：
 
 - 仓库：https://github.com/ml-308/CloudDrivePlayer
 - Release：https://github.com/ml-308/CloudDrivePlayer/releases/latest
@@ -12,6 +12,8 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 安装包未签名，Windows SmartScreen 可能显示“未知发布者”提示。安装程序默认安装到当前用户的 `%LOCALAPPDATA%\Programs\CloudDrive Player`，不需要管理员权限。
 
 ## 已实现功能
+
+- v0.1.7 起提供 CloudDrive Player 自定义 ICO 图标，应用与安装器统一使用；设置支持四种强调色。
 
 - 标准 WebDAV `PROPFIND Depth: 1` 扫描，扫描范围严格限制在配置的根目录及其子目录。
 - 支持 `.mp3`、`.flac`、`.m4a`、`.aac`、`.wav`、`.ogg`、`.opus`，以及同目录同基名的 `.lrc` 文件。
@@ -124,8 +126,8 @@ dotnet run --project CloudDrivePlayer.Tests
 手动发布示例：
 
 ```powershell
-git tag -a v0.1.6 -m "CloudDrive Player 0.1.6"
-git push origin v0.1.6
+git tag -a v0.1.7 -m "CloudDrive Player 0.1.7"
+git push origin v0.1.7
 ```
 
 ## 播放与可选本机输出
