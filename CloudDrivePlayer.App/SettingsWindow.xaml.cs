@@ -51,6 +51,7 @@ public partial class SettingsWindow : Window
         FrequencyBox.Text = settings.UpdateFrequencyHours.ToString();
         IgnoredBox.Text = settings.IgnoredVersion;
         ThemeBox.SelectedValue = ThemePalette.NormalizeMode(settings.ThemeMode, settings.DarkTheme);
+        AccentBox.SelectedValue = settings.ThemeAccent is "forest" or "clay" or "teal" or "amber" ? settings.ThemeAccent : "forest";
         changingLanguage = true;
         LanguageBox.SelectedValue = language;
         changingLanguage = false;
@@ -115,7 +116,7 @@ public partial class SettingsWindow : Window
             TimeoutSeconds = Parse(TimeoutBox.Text, 30, 5, 180), RetryCount = Parse(RetryBox.Text, 2, 0, 5), ScanConcurrency = Parse(ConcurrencyBox.Text, 3, 1, 8),
             ExcludedDirectories = ExcludedBox.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList(),
             DataDirectory = data, DatabasePath = database, CacheDirectory = cache, LogDirectory = logs, TempDirectory = temp, CoverCacheDirectory = covers, LyricsCacheDirectory = lyrics, DownloadBufferDirectory = buffers, ManifestCachePath = manifestPath, SecretFile = secretPath,
-            CheckUpdates = UpdatesCheck.IsChecked == true, UpdateManifestUrl = ManifestBox.Text.Trim(), UpdateFrequencyHours = Parse(FrequencyBox.Text, 24, 1, 720), IgnoredVersion = string.IsNullOrWhiteSpace(IgnoredBox.Text) ? null : IgnoredBox.Text.Trim(), ThemeMode = ThemeBox.SelectedValue as string ?? "system", DarkTheme = (ThemeBox.SelectedValue as string ?? "system") == "dark",
+            CheckUpdates = UpdatesCheck.IsChecked == true, UpdateManifestUrl = ManifestBox.Text.Trim(), UpdateFrequencyHours = Parse(FrequencyBox.Text, 24, 1, 720), IgnoredVersion = string.IsNullOrWhiteSpace(IgnoredBox.Text) ? null : IgnoredBox.Text.Trim(), ThemeMode = ThemeBox.SelectedValue as string ?? "system", DarkTheme = (ThemeBox.SelectedValue as string ?? "system") == "dark", ThemeAccent = AccentBox.SelectedValue as string ?? "forest",
             LastUpdateCheck = Result.LastUpdateCheck, UpdateReminderAfter = Result.UpdateReminderAfter, Language = language,
             MaxCoverBytes = Result.MaxCoverBytes
         };

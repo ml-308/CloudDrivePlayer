@@ -23,7 +23,7 @@
         </Grid>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="True">
             <StackPanel>
-                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="WEBDAV CONNECTION" Foreground="{DynamicResource ThemeAccent}" FontWeight="Bold" FontSize="10"/>
                         <TextBlock Text="服务器地址" Margin="0,12,0,5" FontSize="12"/><TextBox x:Name="ServerBox" Height="36" AutomationProperties.Name="服务器地址"/>
@@ -33,7 +33,7 @@
                         <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="超时（秒）" Margin="0,0,0,5" FontSize="12"/><TextBox x:Name="TimeoutBox" Height="34"/></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="失败重试" Margin="0,0,0,5" FontSize="12"/><TextBox x:Name="RetryBox" Height="34"/></StackPanel><StackPanel Grid.Column="4"><TextBlock Text="扫描并发" Margin="0,0,0,5" FontSize="12"/><TextBox x:Name="ConcurrencyBox" Height="34"/></StackPanel></Grid>
                     </StackPanel>
                 </Border>
-                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="LOCAL STORAGE" Foreground="{DynamicResource ThemeAccent}" FontWeight="Bold" FontSize="10"/>
                         <TextBlock Text="迁移目录：先复制到临时目标并校验文件长度，再切换配置；目标必须为空。失败保留旧目录。" Foreground="{DynamicResource ThemeMuted}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,10"/>
@@ -51,7 +51,7 @@
                         <TextBlock x:Name="MigrationStatus" Foreground="{DynamicResource ThemeAccent}" FontSize="11" Margin="0,10,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                 </Border>
-                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="播放与输出" Foreground="{DynamicResource ThemeAccent}" FontWeight="Bold" FontSize="10"/>
                         <CheckBox x:Name="LocalOutputCheck" Content="启用可复制的本机流地址（默认关闭）"/>
@@ -60,14 +60,14 @@
                         <TextBox x:Name="LocalPortBox" AutomationProperties.LabeledBy="{Binding ElementName=LocalPortLabel}" IsEnabled="{Binding IsChecked, ElementName=LocalOutputCheck}" HorizontalAlignment="Left" Width="110" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Border>
-                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                <Border Background="{DynamicResource ThemeSurface}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                     <StackPanel>
                         <TextBlock Text="UPDATES &amp; APPEARANCE" Foreground="{DynamicResource ThemeAccent}" FontWeight="Bold" FontSize="10" Margin="0,0,0,4"/>
                         <Separator Margin="0,4,0,8" Background="{DynamicResource ThemeDivider}"/>
                         <CheckBox x:Name="UpdatesCheck" Content="启动后延迟检查更新（失败静默，不自动下载或安装）"/>
                         <TextBlock Text="自定义 HTTPS 更新清单 URL（可选；留空使用官方源）" FontSize="12" Margin="0,5,0,5"/><TextBox x:Name="ManifestBox" Height="34"/>
                         <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="检查频率（小时）" FontSize="12" Margin="0,0,0,5"/><TextBox x:Name="FrequencyBox" Height="34"/></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="忽略版本" FontSize="12" Margin="0,0,0,5"/><TextBox x:Name="IgnoredBox" Height="34"/></StackPanel><Button x:Name="CheckUpdateButton" Grid.Column="4" Content="检查更新" VerticalAlignment="Bottom" Height="34" Click="CheckUpdateButton_Click"/></Grid>
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0"><TextBlock Text="主题" VerticalAlignment="Center" Margin="0,0,12,0"/><ComboBox x:Name="ThemeBox" AutomationProperties.Name="主题" Width="180" SelectedValuePath="Tag"><ComboBoxItem Content="跟随系统" Tag="system"/><ComboBoxItem Content="浅色" Tag="light"/><ComboBoxItem Content="深色" Tag="dark"/></ComboBox></StackPanel>
+                        <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="明暗模式" Margin="0,0,0,5" FontSize="12"/><ComboBox x:Name="ThemeBox" AutomationProperties.Name="明暗主题" SelectedValuePath="Tag"><ComboBoxItem Content="跟随系统" Tag="system"/><ComboBoxItem Content="浅色" Tag="light"/><ComboBoxItem Content="深色" Tag="dark"/></ComboBox></StackPanel><StackPanel Grid.Column="2"><TextBlock Text="主题强调色" Margin="0,0,0,5" FontSize="12"/><ComboBox x:Name="AccentBox" AutomationProperties.Name="主题强调色" SelectedValuePath="Tag"><ComboBoxItem Content="森林绿" Tag="forest"/><ComboBoxItem Content="陶土红" Tag="clay"/><ComboBoxItem Content="海盐青" Tag="teal"/><ComboBoxItem Content="琥珀金" Tag="amber"/></ComboBox></StackPanel></Grid>
                     </StackPanel>
                 </Border>
             </StackPanel>

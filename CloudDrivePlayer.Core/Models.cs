@@ -59,5 +59,6 @@ public sealed class AppSettings
     public DateTimeOffset? UpdateReminderAfter { get; set; }
     public bool DarkTheme { get; set; } = true;
     public string ThemeMode { get; set; } = "dark";
+    public string ThemeAccent { get; set; } = "forest";
     public string Language { get; set; } = "zh-CN";
 }

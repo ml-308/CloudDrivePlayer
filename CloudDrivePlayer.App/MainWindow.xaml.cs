@@ -760,7 +760,7 @@ public partial class MainWindow : Window
 
     private async Task SaveSettingsAsync() { await new SettingsStore(statePath).SaveAsync(settings); }
     private void ApplyTheme() => ThemePalette.Apply(Application.Current.Resources,
-        ThemePalette.NormalizeMode(settings.ThemeMode, settings.DarkTheme), coverAccent);
+        ThemePalette.NormalizeMode(settings.ThemeMode, settings.DarkTheme), coverAccent, settings.ThemeAccent);
 
     private void RefreshCoverTheme(string? key, int generation)
     {

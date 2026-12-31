@@ -31,7 +31,7 @@ internal static class ThemePalette
 
     private static readonly string[] Surfaces = ["Canvas", "Surface", "Alternate", "Input", "Raised", "Tint", "Selected"];
 
-    internal static void Apply(ResourceDictionary resources, string mode, Color? artwork = null)
+    internal static void Apply(ResourceDictionary resources, string mode, Color? artwork = null, string accentName = "forest")
     {
         if (SystemParameters.HighContrast)
         {
@@ -41,8 +41,19 @@ internal static class ThemePalette
         }
 
         var dark = mode == "dark" || (mode == "system" && WindowsPrefersDark());
+        var palette = accentName switch
+        {
+            "clay" => dark ? (0xF0A18Du, 0x2E1A18u, 0x4A2823u) : (0x8F3428u, 0xF5E5E1u, 0xEACBC3u),
+            "teal" => dark ? (0x78D6CEu, 0x142725u, 0x20403D) : (0x00605Au, 0xE0F1EFu, 0xC8E5E1u),
+            "amber" => dark ? (0xF3C76Bu, 0x2A2418u, 0x443720u) : (0x725100u, 0xF4EEDC, 0xE9DCB6u),
+            _ => dark ? (0xA9E7CBu, 0x172821u, 0x253C32u) : (0x126148u, 0xE1F1E9u, 0xCFE9DCu)
+        };
         var brushes = Tokens.ToDictionary(token => token.Role, token => MakeBrush(dark ? token.Dark : token.Light));
-        if (artwork is Color sampled)
+        brushes["Accent"] = MakeBrush(palette.Item1);
+        brushes["Tint"] = MakeBrush(palette.Item2);
+        brushes["Selected"] = MakeBrush(palette.Item3);
+        brushes["OnAccent"] = MakeBrush(dark ? 0x142019u : 0xFFFFFFu);
+        if (accentName == "forest" && artwork is Color sampled)
         {
             var fallback = brushes["Accent"].Color;
             for (var step = 0; step < 10; step++)

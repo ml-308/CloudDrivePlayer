@@ -12,7 +12,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        ThemePalette.Apply(Resources, "system");
+        ThemePalette.Apply(Resources, "system", accentName: "forest");
         var window = new MainWindow();
         MainWindow = window;
         window.Show();
