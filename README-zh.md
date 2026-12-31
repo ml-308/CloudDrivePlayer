@@ -19,7 +19,7 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 - 根据大小、ETag 和 Last-Modified 做增量扫描缓存；命中缓存不重复读取音频。
 - 支持 MP3 ID3v2/ID3v1 文本（ID3v1 仅额外 Range 读取固定 128 字节尾部）、FLAC STREAMINFO/Vorbis Comment/PICTURE、M4A `covr`、WAV 技术字段，以及 LRC 时间轴解析。元数据只从有界窗口读取；封面按大小上限存入内容哈希缓存。窗口之外的晚到标签不会被发现，缓存丢失需显式刷新。
 - 使用 Windows DPAPI 保护 WebDAV 密码，密码不会写入 JSON 设置文件。
-- 通过本地 `127.0.0.1` loopback Range proxy 将远端音频交给 WPF `MediaPlayer` 播放。
+- 通过生命周期安全的 WPF 输出适配器和本地 `127.0.0.1` 私有 loopback Range proxy 将远端音频交给 `MediaPlayer` 播放；可选的独立输出监听默认关闭并使用不透明曲目授权地址。
 - 支持搜索、收藏、最近播放、专辑/文件夹排序、播放队列操作、歌词显示和手动选择 LRC；WebDAV 百分号编码的 UTF-8 中文文件名会正确显示并匹配同名歌词。
 - 设置页支持中文和 English 切换，语言会持久化到本地设置。
 - WebDAV 曲库根目录支持远端目录浏览和选择；本地数据库、缓存、日志、临时文件、封面、歌词、流缓冲、更新清单和凭据路径支持使用原生选择器逐项自定义。
@@ -72,7 +72,8 @@ CloudDrive Player 是一个 Windows 优先的 WPF 云端音乐播放器 MVP，�
 ```text
 CloudDrivePlayer.App
   MainWindow / SettingsWindow / 播放状态 / 搜索 / 曲目列表 / 歌词视图
-  WPF MediaPlayer <- 本地 loopback Range proxy
+  WindowsPlaybackOutput / MediaPlayer <- private loopback Range proxy
+  WindowsSystemMediaControls -> native SMTC (不可用时 no-op 回退)
   Windows DPAPI 凭据边界
 
 CloudDrivePlayer.Core

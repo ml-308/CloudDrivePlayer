@@ -4,7 +4,7 @@ CloudDrive Player is a Windows-first WPF music player MVP for CloudDrive2's stan
 
 ## Current MVP status
 
-The solution builds without third-party NuGet packages. It contains a WPF UI, WebDAV PROPFIND scanner, incremental file metadata cache, ID3v2/MP3/FLAC/WAV technical metadata parsing, LRC parser with UTF-8/GBK detection, DPAPI-protected credentials, a local loopback streaming proxy, a package-free offline integration test harness, update-manifest validation, transactional Windows SQLite persistence, configurable storage paths, and a manual update check action available from the main navigation.
+The solution avoids third-party decoder runtimes. It contains a WPF UI, WebDAV scanner and incremental cache, bounded MP3/FLAC/M4A/WAV metadata and artwork parsing, LRC support, DPAPI credentials, lifecycle-safe private and opt-in loopback Range outputs, an offline integration harness, native SMTC integration with fallback, update-manifest validation, Windows SQLite persistence and configurable storage paths.
 
 This is an MVP, not full feature parity with every acceptance item:
 
@@ -14,7 +14,7 @@ This is an MVP, not full feature parity with every acceptance item:
 - Settings offer shared semantic light/dark/system palettes and Windows high-contrast colors. Local cached cover accents are used only when text/outline contrast thresholds pass; otherwise the fixed accent is used.
 - MP3 ID3v2/ID3v1, basic MPEG fields, FLAC STREAMINFO/Vorbis Comment/PICTURE, M4A `covr` and WAV technical headers are parsed from bounded byte windows. Artwork is size-capped and cached by content hash; online scraping remains off. Late metadata outside the bounded read window is not found.
 - Playback uses a lazy, private ephemeral loopback Range listener. A separately configurable local output listener is opt-in and issues opaque track-specific addresses.
-- The app and the catalog store currently run on Windows only. The core targets .NET 8 but uses the system `winsqlite3.dll`; the credential-store type also uses Windows DPAPI.
+- The app and catalog store run on Windows only. Core targets .NET 8 but uses system `winsqlite3.dll`; credentials use Windows DPAPI. Native SMTC uses the first-party Windows SDK projection and degrades to no-op where unavailable.
 
 ## Technology selection
 
@@ -35,7 +35,8 @@ C# with .NET 8 and WPF was selected over Rust/Tauri because Windows desktop inpu
 ```text
 CloudDrivePlayer.App (WPF shell)
   MainWindow / SettingsWindow / playback state / search / list and lyric views
-  MediaPlayer (Windows Media Foundation) <- loopback Range proxy
+  WindowsPlaybackOutput / MediaPlayer (Windows Media Foundation) <- private loopback Range proxy
+  WindowsSystemMediaControls -> native SMTC (with no-op fallback)
   DPAPI credential boundary
 
 CloudDrivePlayer.Core
@@ -104,7 +105,7 @@ dotnet run --project CloudDrivePlayer.Tests
 
 ## GitHub build and installer release
 
-The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.6` also publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
+The GitHub Actions workflow in `.github/workflows/release.yml` builds and tests on pushes and pull requests to `main`. Pushing a stable semantic-version tag such as `v0.1.6` publishes a self-contained x64 Windows app, builds an Inno Setup installer, computes SHA-256, and creates a GitHub Release with the installer and checksum file attached. Release builds use the GitHub-hosted Windows runner and require no repository secrets.
 
 To create a release from a clean checkout:
 
